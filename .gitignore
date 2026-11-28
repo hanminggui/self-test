@@ -23,6 +23,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .env.local
 .eval_config.json
 .eval_providers.json
+.self_test_agent_state.json
 
 # caches
 .eslintcache

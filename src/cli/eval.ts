@@ -45,6 +45,7 @@ import {
   getTier2HintTool,
 } from "./lib/schema_builder";
 import { runInteractiveWizard, type ThinkingEffort } from "./wizard";
+import { resolveToken } from "./agent_eval";
 import { normalizeLocale, type SupportedLocale } from "../i18n";
 import {
   formatSamplingParams,
@@ -1607,6 +1608,8 @@ async function main() {
   }
 
   // 4. 创建评测会话
+  const authToken = resolveToken();
+  const authHeaders: Record<string, string> = authToken ? { Authorization: `Bearer ${authToken}` } : {};
   const defaultPersona = isEn ? "Standard Neutral (No Persona)" : "标准中性 (零人设)";
   const sessionRes = await fetch(`${config.apiBase}/api/sessions/start?lang=${encodeURIComponent(config.locale)}`, {
     method: "POST",
@@ -1614,6 +1617,7 @@ async function main() {
       "Content-Type": "application/json",
       "Accept-Language": config.locale,
       "X-Locale": config.locale,
+      ...authHeaders,
     },
     body: JSON.stringify({
       subject_name: `Model_${config.model}`,
@@ -1675,6 +1679,7 @@ async function main() {
         "Content-Type": "application/json",
         "Accept-Language": config.locale,
         "X-Locale": config.locale,
+        ...authHeaders,
       },
       body: JSON.stringify({
         session_id: sessionId,
@@ -1752,6 +1757,7 @@ async function main() {
       "Content-Type": "application/json",
       "Accept-Language": config.locale,
       "X-Locale": config.locale,
+      ...authHeaders,
     },
     body: JSON.stringify({
       model_name: config.model,

@@ -279,6 +279,9 @@ app.use("*", async (c, next) => {
       });
       return next();
     }
+    // Explicit token failed verification: never fall back to local dev auto-login
+    c.set("user", null);
+    return next();
   }
 
   // Local development auto-login: if in local dev and user didn't explicitly log out into guest mode
@@ -345,7 +348,23 @@ app.post("/api/sessions/start", async (c) => {
   const locale = c.get("locale");
   const sm = getSessionManagerForContext(c);
   const user = c.get("user");
-  const userId = body.user_id || user?.id || null;
+  const subjectType = body.subject_type || SubjectType.HUMAN;
+
+  // Anti-anonymous gating: non-human / agent sessions require an explicitly authenticated user token
+  if (subjectType !== SubjectType.HUMAN) {
+    const token = extractToken(c);
+    if (!user || !token) {
+      return c.json(
+        {
+          error: "Authentication required to start an AI agent evaluation session.",
+          code: "UNAUTHORIZED_AGENT",
+        },
+        401
+      );
+    }
+  }
+
+  const userId = subjectType !== SubjectType.HUMAN ? user!.id : (body.user_id || user?.id || null);
   const referrerSessionId = body.referrer_session_id || body.metadata?.referrer_session_id || null;
   const referrerId = body.referrer_id || c.req.query("ref") || c.req.query("referrer_id") || null;
   const sourceSessionId = body.source_session_id || c.req.query("source_session_id") || referrerSessionId || null;
@@ -368,7 +387,7 @@ app.post("/api/sessions/start", async (c) => {
     visibility: body.visibility || user?.metadata?.default_visibility,
     referrerSessionId,
     subjectName: body.subject_name || (user ? user.display_name : undefined),
-    subjectType: body.subject_type || SubjectType.HUMAN,
+    subjectType,
     totalTrials: body.total_trials ?? 30,
     warmupTrials: body.warmup_trials ?? 10,
     initialDelta: body.initial_delta ?? 0.50,
@@ -453,10 +472,64 @@ app.post("/api/sessions/:id/phase2", async (c) => {
   }
 });
 
+async function verifyAgentSessionAccess(
+  c: Context,
+  sm: SessionManager,
+  sessionId: string
+): Promise<Response | null> {
+  let subjectType: string | null = null;
+  let ownerUserId: string | null = null;
+
+  const active = await sm.getSessionAsync(sessionId).catch(() => null);
+  if (active) {
+    subjectType = active.subjectType;
+    ownerUserId = active.userId ?? null;
+  } else {
+    try {
+      const rows = (await sm.storage.query(
+        "SELECT subject_type, user_id FROM completed_sessions WHERE id = ?",
+        [sessionId]
+      )) as any[];
+      if (rows && rows.length > 0) {
+        subjectType = rows[0].subject_type;
+        ownerUserId = rows[0].user_id ?? null;
+      }
+    } catch {}
+  }
+
+  if (subjectType && subjectType !== SubjectType.HUMAN) {
+    const user = c.get("user");
+    const token = extractToken(c);
+    if (!user || !token) {
+      return c.json(
+        {
+          error: "Authentication required to access an AI agent evaluation session.",
+          code: "UNAUTHORIZED_AGENT",
+        },
+        401
+      );
+    }
+    if (ownerUserId && ownerUserId !== user.id) {
+      return c.json(
+        {
+          error: "Forbidden: agent evaluation session belongs to another user.",
+          code: "FORBIDDEN_AGENT_SESSION",
+        },
+        403
+      );
+    }
+  }
+  return null;
+}
+
 // 6. Unified step
 app.post("/api/sessions/step", async (c) => {
   const body = await c.req.json() as TrialResponse;
   const sm = getSessionManagerForContext(c);
+  if (body?.session_id) {
+    const denied = await verifyAgentSessionAccess(c, sm, body.session_id);
+    if (denied) return denied;
+  }
   try {
     return c.json(await sm.processStepAsync(body));
   } catch (e: any) {
@@ -551,29 +624,22 @@ app.get("/api/sessions/:id", async (c) => {
 });
 
 // 7b. Update Execution Metadata
-app.post("/api/sessions/:id/metadata", async (c) => {
+async function handleUpdateSessionMetadata(c: Context) {
   const id = c.req.param("id");
   const body = await c.req.json().catch(() => ({}));
   const sm = getSessionManagerForContext(c);
+  const denied = await verifyAgentSessionAccess(c, sm, id);
+  if (denied) return denied;
   try {
     const updated = await sm.updateSessionMetadataAsync(id, body);
     return c.json({ success: true, report: updated });
   } catch (e: any) {
     return c.json({ error: e.message }, 400);
   }
-});
+}
 
-app.patch("/api/sessions/:id/metadata", async (c) => {
-  const id = c.req.param("id");
-  const body = await c.req.json().catch(() => ({}));
-  const sm = getSessionManagerForContext(c);
-  try {
-    const updated = await sm.updateSessionMetadataAsync(id, body);
-    return c.json({ success: true, report: updated });
-  } catch (e: any) {
-    return c.json({ error: e.message }, 400);
-  }
-});
+app.post("/api/sessions/:id/metadata", handleUpdateSessionMetadata);
+app.patch("/api/sessions/:id/metadata", handleUpdateSessionMetadata);
 
 // 7c. Update Session Visibility (GitHub Issue #15: Three-Tier Session Visibility Engine)
 const handleUpdateSessionVisibility = async (c: Context) => {
@@ -749,7 +815,8 @@ app.get("/api/aesthetic/sessions", async (c) => {
 // Current User Profile
 app.get("/api/auth/me", async (c) => {
   let user = c.get("user");
-  if (!user && isLocalDevEnvironment()) {
+  const explicitToken = extractToken(c);
+  if (!user && !explicitToken && isLocalDevEnvironment()) {
     const isGuestLoggedOut = getCookie(c, "dev_guest_mode") === "1";
     if (!isGuestLoggedOut) {
       const um = getUserManagerForContext(c);
@@ -757,7 +824,7 @@ app.get("/api/auth/me", async (c) => {
       c.set("user", user);
     }
   }
-  if (user && isLocalDevEnvironment() && !extractToken(c)) {
+  if (user && isLocalDevEnvironment() && !explicitToken) {
     // Automatically issue and set auth cookie for browser persistence in local dev
     const token = await createAuthToken(user);
     setAuthCookie(c, token);

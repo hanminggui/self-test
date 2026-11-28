@@ -2,7 +2,8 @@ import { describe, expect, it, beforeAll, afterAll } from "bun:test";
 import { getBuyHintTool, getSchemas } from "../src/cli/lib/schema_builder";
 import { getPrompts } from "../src/cli/eval";
 import { spawn, spawnSync, type ChildProcess } from "child_process";
-import { sessionManager } from "../src/backend/server";
+import { DEV_DEFAULT_USER, sessionManager } from "../src/backend/server";
+import { createAuthToken } from "../src/backend/auth/jwt";
 
 describe("Seam 5: CLI Evaluator & Bilingual Schemas/Prompts", () => {
   let serverProcess: ChildProcess | undefined;
@@ -72,7 +73,8 @@ describe("Seam 5: CLI Evaluator & Bilingual Schemas/Prompts", () => {
     expect(promptsEN.step1ActionUserPrompt).not.toMatch(/[\u4e00-\u9fa5]/);
   });
 
-  it("Spec §5.4: bun run src/cli/eval.ts --mock --trials 3 --warmup 1 --lang en -y 无人值守评测全流程跑通并记录 locale", () => {
+  it("Spec §5.4: bun run src/cli/eval.ts --mock --trials 3 --warmup 1 --lang en -y 无人值守评测全流程跑通并记录 locale", async () => {
+    const authToken = await createAuthToken(DEV_DEFAULT_USER);
     const res = spawnSync("bun", [
       "run",
       "src/cli/eval.ts",
@@ -86,7 +88,7 @@ describe("Seam 5: CLI Evaluator & Bilingual Schemas/Prompts", () => {
     ], {
       cwd: process.cwd(),
       encoding: "utf-8",
-      env: { ...process.env, NODE_ENV: "test", NON_INTERACTIVE: "1" },
+      env: { ...process.env, NODE_ENV: "test", NON_INTERACTIVE: "1", SELF_TEST_TOKEN: authToken },
     });
 
     if (res.status !== 0) {
@@ -121,7 +123,7 @@ describe("Seam 5: CLI Evaluator & Bilingual Schemas/Prompts", () => {
     ], {
       cwd: process.cwd(),
       encoding: "utf-8",
-      env: { ...process.env, NODE_ENV: "test", NON_INTERACTIVE: "1" },
+      env: { ...process.env, NODE_ENV: "test", NON_INTERACTIVE: "1", SELF_TEST_TOKEN: authToken },
     });
     expect(resZh.status).toBe(0);
     expect(resZh.stdout).toContain("大模型二元认知");
