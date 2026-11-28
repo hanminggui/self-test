@@ -17,9 +17,9 @@ Issue #21 introduces individualized peer comparison on assessment reports and th
    - **Distinct-Peer Deduplication**: Authenticated users contribute at most their latest visible session to the comparison pool, and all sessions owned by the target subject's `user_id` are excluded from KNN candidates so prolific test-takers do not fill their own 15-peer neighborhood. Unauthenticated (`user_id IS NULL`) sessions act as individual candidates excluding only the target `session_id`.
    - **Sparse / Scoped Pools**: Supports `scope=global|friends` without padding sparse pools with out-of-scope strangers; fewer than 15 neighbors are returned verbatim.
 
-3. **Decoupled Read API & Focused Single-Slot 3D Presentation**:
+3. **Decoupled Read API & Static Presentation**:
    - Served via a dedicated read endpoint (`GET /api/sessions/:id/neighborhood?k=15&scope=global|friends`) loaded asynchronously alongside reports and the personal dashboard, avoiding latency regressions on `GET /api/sessions/:id/report`.
-   - Assessment reports and the personal dashboard mount a single toggleable Cosmic Compass / 3D Dome slot (per ADR 0004 mobile viewport gates) that auto-rotates to the target `quadrant_code`, focuses the SVG `viewBox` onto the subject + 15-peer micro-cluster with optional macro backdrop toggle, draws neighbor links, and renders peer distance/similarity badges using Astryx primitives.
+   - Assessment reports and the personal dashboard render lightweight static Astryx percentile badge cards and a 15-peer neighbor list (with similarity and 4D Euclidean distance) rather than embedding heavy 3D animated Cosmic Compass / Dome SVG stages on user-facing report and dashboard pages.
 
 ## Consequences
 

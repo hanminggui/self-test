@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { CognitiveNeighborhoodResponse, SubjectDataPoint } from "../../backend/models";
+import type { CognitiveNeighborhoodResponse } from "../../backend/models";
 import type { SupportedLocale } from "../../i18n";
 
 export function useCognitiveNeighborhood(
@@ -10,8 +10,6 @@ export function useCognitiveNeighborhood(
   const [data, setData] = useState<CognitiveNeighborhoodResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [showMacroBackdrop, setShowMacroBackdrop] = useState(false);
-  const [backdropSubjects, setBackdropSubjects] = useState<SubjectDataPoint[]>([]);
 
   useEffect(() => {
     if (!sessionId) {
@@ -56,41 +54,11 @@ export function useCognitiveNeighborhood(
     };
   }, [sessionId, scope, locale]);
 
-  useEffect(() => {
-    if (!showMacroBackdrop || !sessionId) {
-      setBackdropSubjects([]);
-      return;
-    }
-
-    let cancelled = false;
-    const fetchMacroBackdrop = async () => {
-      try {
-        const res = await fetch(
-          `/api/cohort/scatter?current_session_id=${encodeURIComponent(sessionId)}&scope=${scope}&lang=${encodeURIComponent(locale)}`,
-          { headers: { "Accept-Language": locale } }
-        );
-        if (!res.ok) return;
-        const json = await res.json();
-        if (!cancelled && Array.isArray(json.subjects)) {
-          setBackdropSubjects(json.subjects);
-        }
-      } catch {}
-    };
-
-    fetchMacroBackdrop();
-    return () => {
-      cancelled = true;
-    };
-  }, [showMacroBackdrop, sessionId, scope, locale]);
-
   return {
     data,
     loading,
     error,
     scope,
     setScope,
-    showMacroBackdrop,
-    setShowMacroBackdrop,
-    backdropSubjects,
   };
 }

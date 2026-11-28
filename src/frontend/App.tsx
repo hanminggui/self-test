@@ -1653,11 +1653,6 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
               <VStack align="stretch" justify="start">
                 <CognitiveNeighborhoodPanel
                   data={neighborhood.data}
-                  backdropSubjects={neighborhood.backdropSubjects}
-                  showMacroBackdrop={neighborhood.showMacroBackdrop}
-                  onToggleMacroBackdrop={() =>
-                    neighborhood.setShowMacroBackdrop((prev) => !prev)
-                  }
                   loading={neighborhood.loading}
                   error={neighborhood.error}
                   scope={neighborhood.scope}
