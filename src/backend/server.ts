@@ -21,7 +21,7 @@ import {
 import { oauthService, OAuthService } from "./auth/oauth";
 import { D1StorageAdapter } from "../storage/d1";
 import type { D1Database } from "@cloudflare/workers-types";
-import { MetacognitiveAction, SubjectType, TrialResponse, FinalAssessmentReport } from "./models";
+import { MetacognitiveAction, SubjectType, TrialResponse, FinalAssessmentReport, CognitiveIdentityRecord } from "./models";
 import { runWithLocale, normalizeLocale, DEFAULT_LOCALE, type SupportedLocale } from "../i18n";
 import { getMythicArchetype } from "../frontend/components/share/mythicArchetypes";
 import { getArcaneArchetype } from "../frontend/components/share/arcaneArchetypes";
@@ -695,6 +695,16 @@ app.get("/api/aesthetic/sessions", async (c) => {
 
 // --- Auth & OAuth Matrix Routes ---
 
+async function resolveUserEquippedIdentity(
+  c: any,
+  user: User | null | undefined
+): Promise<CognitiveIdentityRecord | null> {
+  const equippedId = user?.metadata?.equipped_identity_id;
+  if (!user || !equippedId) return null;
+  const sm = getSessionManagerForContext(c);
+  return sm.getUserCognitiveIdentityBySessionIdAsync(user.id, equippedId);
+}
+
 // Current User Profile
 app.get("/api/auth/me", async (c) => {
   let user = c.get("user");
@@ -711,7 +721,11 @@ app.get("/api/auth/me", async (c) => {
     const token = await createAuthToken(user);
     setAuthCookie(c, token);
   }
-  return c.json({ user: user || null });
+  const equippedIdentity = await resolveUserEquippedIdentity(c, user);
+  return c.json({
+    user: user || null,
+    equipped_identity: equippedIdentity,
+  });
 });
 
 // Dev environment quick login
@@ -865,9 +879,66 @@ app.get("/api/me/assets", async (c) => {
   const locale = c.get("locale");
   const sm = getSessionManagerForContext(c);
   const data = await sm.getUserCognitiveAssetsAsync(user.id, locale);
+  const rawEquippedId = user.metadata?.equipped_identity_id ?? null;
+  const equippedIdentity = rawEquippedId
+    ? data.identities.find((identity) => identity.session_id === rawEquippedId) || null
+    : null;
   return c.json({
     user,
     ...data,
+    equipped_identity_id: equippedIdentity ? equippedIdentity.session_id : null,
+  });
+});
+
+// Non-destructively equip or unequip a Cognitive Identity (ADR 0005)
+app.post("/api/me/identity/equip", async (c) => {
+  const user = c.get("user");
+  if (!user) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const body = await c.req.json().catch(() => null);
+  if (!body || typeof body !== "object" || !("session_id" in body)) {
+    return c.json({ error: "session_id must be a string or null" }, 400);
+  }
+
+  const rawSessionId = body.session_id;
+  let targetSessionId: string | null = null;
+  let equippedIdentity = null;
+
+  if (rawSessionId === null) {
+    targetSessionId = null;
+  } else if (typeof rawSessionId === "string") {
+    const trimmed = rawSessionId.trim();
+    if (!trimmed) {
+      return c.json({ error: "session_id must be a non-empty string or null" }, 400);
+    }
+    targetSessionId = trimmed;
+  } else {
+    return c.json({ error: "session_id must be a string or null" }, 400);
+  }
+
+  const sm = getSessionManagerForContext(c);
+  if (targetSessionId !== null) {
+    const lookup = await sm.getCompletedSessionIdentityLookupAsync(targetSessionId);
+    if (!lookup.exists) {
+      return c.json({ error: "Completed session not found" }, 404);
+    }
+    if (lookup.userId !== user.id) {
+      return c.json({ error: "Forbidden: you do not own this session" }, 403);
+    }
+    equippedIdentity = lookup.identity;
+  }
+
+  const um = getUserManagerForContext(c);
+  const updatedUser = await um.setEquippedIdentity(user.id, targetSessionId);
+  const token = await createAuthToken(updatedUser);
+  setAuthCookie(c, token);
+
+  return c.json({
+    success: true,
+    equipped_identity_id: targetSessionId,
+    equipped_identity: equippedIdentity,
   });
 });
 
@@ -880,7 +951,12 @@ app.get("/api/me/profile", async (c) => {
   const um = getUserManagerForContext(c);
   const freshUser = (await um.getUserById(user.id)) || user;
   const providers = um.getConnectedProviders(freshUser);
-  return c.json({ user: freshUser, providers });
+  const equippedIdentity = await resolveUserEquippedIdentity(c, freshUser);
+  return c.json({
+    user: freshUser,
+    providers,
+    equipped_identity: equippedIdentity,
+  });
 });
 
 app.put("/api/me/profile", async (c) => {

@@ -26,9 +26,11 @@ import {
   RiskAttitude,
   AssessmentMetrics,
   AgentExecutionMetadata,
+  CognitiveIdentityRecord,
   DEFAULT_CONFIDENCE_HIGH_BET,
   DEFAULT_CONFIDENCE_SAFE_BET,
 } from "./models";
+import { normalizeQuadrantCode, parseAvatarTraits } from "../frontend/components/avatar/avatarTraits";
 import { StaircaseController, StaircaseSnapshot } from "./staircase";
 import { TaskGenerator, GeneratedTask, TaskGeneratorSnapshot } from "./task_generator";
 import { PsychometricScorer } from "./metrics";
@@ -2627,6 +2629,77 @@ export class SessionManager {
     return { claimed, sessions };
   }
 
+  public deriveCognitiveIdentityFromSession(session: {
+    id: string;
+    quadrant_code?: string | null;
+    created_at?: string;
+    d_prime?: number | null;
+    d_star?: number | null;
+    m_ratio?: number | null;
+    calibration_bias?: number | null;
+    first_order_accuracy?: number | null;
+  }): CognitiveIdentityRecord {
+    return {
+      session_id: session.id,
+      quadrant_code: normalizeQuadrantCode(session.quadrant_code),
+      traits: parseAvatarTraits({
+        d_prime: session.d_prime,
+        d_star: session.d_star,
+        m_ratio: session.m_ratio,
+        calibration_bias: session.calibration_bias,
+        first_order_accuracy: session.first_order_accuracy,
+      }),
+      unlocked_at: session.created_at || new Date().toISOString(),
+    };
+  }
+
+  public async getCompletedSessionIdentityLookupAsync(sessionId: string): Promise<{
+    exists: boolean;
+    userId: string | null;
+    identity: CognitiveIdentityRecord | null;
+  }> {
+    interface IdentityRow {
+      id: string;
+      user_id: string | null;
+      quadrant_code: string | null;
+      d_prime: number | null;
+      d_star: number | null;
+      m_ratio: number | null;
+      calibration_bias: number | null;
+      first_order_accuracy: number | null;
+      created_at: string;
+    }
+    const rows = await this.storage.query<IdentityRow>(
+      `SELECT id, user_id, quadrant_code, d_prime, d_star, m_ratio, calibration_bias, first_order_accuracy, created_at
+       FROM completed_sessions
+       WHERE id = ?`,
+      [sessionId]
+    );
+
+    if (!rows || rows.length === 0) {
+      return { exists: false, userId: null, identity: null };
+    }
+
+    const row = rows[0];
+    return {
+      exists: true,
+      userId: row.user_id || null,
+      identity: this.deriveCognitiveIdentityFromSession(row),
+    };
+  }
+
+  public async getUserCognitiveIdentityBySessionIdAsync(
+    userId: string,
+    sessionId: string | null | undefined
+  ): Promise<CognitiveIdentityRecord | null> {
+    if (!userId || !sessionId) return null;
+    const lookup = await this.getCompletedSessionIdentityLookupAsync(sessionId);
+    if (!lookup.exists || lookup.userId !== userId) {
+      return null;
+    }
+    return lookup.identity;
+  }
+
   public async getUserCognitiveAssetsAsync(
     userId: string,
     locale?: SupportedLocale
@@ -2649,6 +2722,7 @@ export class SessionManager {
       latest_session_id: string | null;
       latest_unlocked_at: string | null;
     }>;
+    identities: CognitiveIdentityRecord[];
   }> {
     const targetLocale = locale || getLocale();
     const userSessions = await this.getUserSessionsAsync(userId, targetLocale);
@@ -2693,11 +2767,13 @@ export class SessionManager {
       };
     });
 
+    const identities = userSessions.map((s) => this.deriveCognitiveIdentityFromSession(s));
     const unlockedCount = assets.filter((a) => a.unlocked).length;
     return {
       unlocked_count: unlockedCount,
       total_archetypes: canonicalCodes.length,
       assets,
+      identities,
     };
   }
 }
