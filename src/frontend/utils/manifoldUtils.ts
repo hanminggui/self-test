@@ -1,4 +1,5 @@
-import { VisualColorToken } from "../types/admin";
+import type { SubjectDataPoint } from "../../backend/models";
+import type { SubjectPoint, VisualColorToken } from "../types/admin";
 
 /**
  * Spec §7.4: 双变量色彩映射纯函数
@@ -77,6 +78,37 @@ export function formatBias(bias: number): string {
 }
 
 /**
+ * 计算两人之间的归一化 4D 元认知流形欧氏距离 (0 ~ ~1.05)
+ * 向量维度: [d_star (0~1), m_ratio (0~2.5), calibration_bias (-1~1), ive (0~1)]
+ */
+export function computeCognitiveDistance(
+  v1: [number, number, number, number] | number[] = [0.5, 0.9, 0.0, 0.5],
+  v2: [number, number, number, number] | number[] = [0.5, 0.9, 0.0, 0.5]
+): number {
+  if (!v1 || !v2) return 0;
+
+  const dStar1 = v1[0] ?? 0.5;
+  const dStar2 = v2[0] ?? 0.5;
+  const diffDStar = Math.abs(dStar1 - dStar2);
+
+  const mRatio1 = Math.max(0, Math.min(2.5, v1[1] ?? 0.9));
+  const mRatio2 = Math.max(0, Math.min(2.5, v2[1] ?? 0.9));
+  const diffMRatio = Math.abs(mRatio1 - mRatio2) / 2.0;
+
+  const bias1 = Math.max(-1, Math.min(1, v1[2] ?? 0.0));
+  const bias2 = Math.max(-1, Math.min(1, v2[2] ?? 0.0));
+  const diffBias = Math.abs(bias1 - bias2) / 2.0;
+
+  const ive1 = Math.max(0, Math.min(1, v1[3] ?? 0.5));
+  const ive2 = Math.max(0, Math.min(1, v2[3] ?? 0.5));
+  const diffIve = Math.abs(ive1 - ive2);
+
+  return Math.sqrt(
+    (Math.pow(diffDStar, 2) + Math.pow(diffMRatio, 2) + Math.pow(diffBias, 2) + Math.pow(diffIve, 2)) / 4
+  );
+}
+
+/**
  * 计算两人之间的四维元认知流形契合度/相似度百分比 (0 ~ 100%)
  * 向量维度: [d_star (0~1), m_ratio (0~2), calibration_bias (-1~1), ive (0~1)]
  */
@@ -85,29 +117,100 @@ export function computeCognitiveSimilarity(
   v2: [number, number, number, number] | number[] = [0.5, 0.9, 0.0, 0.5]
 ): number {
   if (!v1 || !v2) return 100;
-  
-  const dStar1 = v1[0] ?? 0.5;
-  const dStar2 = v2[0] ?? 0.5;
-  const diffDStar = Math.abs(dStar1 - dStar2); // range ~1
+  const normalizedDistance = computeCognitiveDistance(v1, v2);
+  return Math.round(Math.max(0, Math.min(100, (1 - normalizedDistance) * 100)));
+}
 
-  const mRatio1 = Math.max(0, Math.min(2.5, v1[1] ?? 0.9));
-  const mRatio2 = Math.max(0, Math.min(2.5, v2[1] ?? 0.9));
-  const diffMRatio = Math.abs(mRatio1 - mRatio2) / 2.0; // normalized ~1
+/**
+ * 根据目标点及其近邻的屏幕投影坐标，计算保持宽高比的局部聚焦 SVG viewBox
+ */
+export function computeFocusedViewBox(
+  points: Array<{ x: number; y: number; isTarget?: boolean }>,
+  canvasWidth: number = 880,
+  canvasHeight: number = 560,
+  minWidth: number = 320
+): string {
+  if (!points || points.length === 0) {
+    return `0 0 ${canvasWidth} ${canvasHeight}`;
+  }
 
-  const bias1 = Math.max(-1, Math.min(1, v1[2] ?? 0.0));
-  const bias2 = Math.max(-1, Math.min(1, v2[2] ?? 0.0));
-  const diffBias = Math.abs(bias1 - bias2) / 2.0; // normalized ~1
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let sumX = 0;
+  let sumY = 0;
+  let targetPt: { x: number; y: number } | undefined;
 
-  const ive1 = Math.max(0, Math.min(1, v1[3] ?? 0.5));
-  const ive2 = Math.max(0, Math.min(1, v2[3] ?? 0.5));
-  const diffIve = Math.abs(ive1 - ive2); // range ~1
+  for (const pt of points) {
+    if (!Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+    sumX += pt.x;
+    sumY += pt.y;
+    if (pt.isTarget) targetPt = pt;
+  }
 
-  // 4D 归一化欧氏距离
-  const normalizedDistance = Math.sqrt(
-    (Math.pow(diffDStar, 2) + Math.pow(diffMRatio, 2) + Math.pow(diffBias, 2) + Math.pow(diffIve, 2)) / 4
-  );
+  if (!Number.isFinite(minX)) {
+    return `0 0 ${canvasWidth} ${canvasHeight}`;
+  }
 
-  const similarity = Math.round(Math.max(0, Math.min(100, (1 - normalizedDistance) * 100)));
-  return similarity;
+  const aspect = canvasWidth / canvasHeight;
+  const padX = 76;
+  const padY = 56;
+  const rawW = Math.max(minWidth, maxX - minX + padX * 2);
+  const rawH = Math.max(minWidth / aspect, maxY - minY + padY * 2);
+
+  let vw = Math.max(rawW, rawH * aspect);
+  let vh = vw / aspect;
+  if (vw >= canvasWidth || vh >= canvasHeight) {
+    vw = canvasWidth;
+    vh = canvasHeight;
+  }
+
+  const centerX = targetPt ? targetPt.x * 0.4 + ((minX + maxX) / 2) * 0.6 : sumX / points.length;
+  const centerY = targetPt ? targetPt.y * 0.4 + ((minY + maxY) / 2) * 0.6 : sumY / points.length;
+
+  const vx = Math.max(0, Math.min(canvasWidth - vw, centerX - vw / 2));
+  const vy = Math.max(0, Math.min(canvasHeight - vh, centerY - vh / 2));
+
+  return `${Math.round(vx)} ${Math.round(vy)} ${Math.round(vw)} ${Math.round(vh)}`;
+}
+
+/**
+ * 将后端 SubjectDataPoint 规范化为前端渲染用的 SubjectPoint（消除强制类型断言）
+ */
+export function toSubjectPoint(src: SubjectDataPoint): SubjectPoint {
+  const m = src.metrics;
+  const dStar = src.d_star ?? m.d_star ?? 0.5;
+  const mRatio = src.m_ratio ?? m.m_ratio ?? 0.9;
+  const bias = src.calibration_bias ?? m.calibration_bias ?? 0.0;
+  const ive = src.ive ?? m.ive ?? 0.5;
+
+  return {
+    ...src,
+    first_order_accuracy: src.first_order_accuracy ?? m.first_order_accuracy ?? 0.7,
+    second_order_accuracy: src.second_order_accuracy ?? m.second_order_accuracy ?? 0.7,
+    d_prime: src.d_prime ?? m.d_prime ?? 1.2,
+    meta_d_prime: src.meta_d_prime ?? m.meta_d_prime ?? 1.1,
+    m_ratio: mRatio,
+    calibration_bias: bias,
+    d_star: dStar,
+    ive,
+    cognitive_manifold_vector: src.cognitive_manifold_vector ?? [dStar, mRatio, bias, ive],
+  };
+}
+
+/**
+ * 在可视化主体列表中定位当前聚焦目标主体
+ */
+export function resolveFocusSubject(
+  subjects: SubjectPoint[],
+  focusSessionId?: string
+): SubjectPoint | null {
+  if (!focusSessionId) return subjects.find((s) => s.is_current) || null;
+  return subjects.find((s) => s.id === focusSessionId) || null;
 }
 

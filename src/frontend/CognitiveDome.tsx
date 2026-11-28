@@ -7,9 +7,12 @@ import {
 } from "./Admin";
 import { getOctantSectorConfigs } from "./constants/adminConstants";
 import { useLocale } from "./contexts/LocaleContext";
+import { computeFocusedViewBox, resolveFocusSubject } from "./utils/manifoldUtils";
+import { NeighborhoodLinksLayer, PeerDistanceBadge } from "./components/analytics/NeighborhoodSvgOverlay";
 
 interface CognitiveDomeProps {
   subjects: SubjectPoint[];
+  backdropSubjects?: SubjectPoint[];
   onOpenReport: (sessionId: string) => void;
   octantStatsMap: Record<
     string,
@@ -17,6 +20,8 @@ interface CognitiveDomeProps {
   >;
   onHoverStatusChange?: (statusText: string | null) => void;
   onActiveSectorChange?: (octantCode: string) => void;
+  focusSessionId?: string;
+  isNeighborhoodFocus?: boolean;
 }
 
 const DOME_CX = 440;
@@ -84,10 +89,13 @@ const DOME_STARS = Array.from({ length: 48 }).map((_, i) => {
 
 export default function CognitiveDome({
   subjects,
+  backdropSubjects = [],
   onOpenReport,
   octantStatsMap,
   onHoverStatusChange,
   onActiveSectorChange,
+  focusSessionId,
+  isNeighborhoodFocus = false,
 }: CognitiveDomeProps) {
   const { locale } = useLocale();
   const isEn = locale === "en-US";
@@ -95,9 +103,25 @@ export default function CognitiveDome({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
+  const focusSubject = useMemo(
+    () => resolveFocusSubject(subjects, focusSessionId),
+    [subjects, focusSessionId]
+  );
+
+  const initialFocus = useMemo(() => {
+    if (!focusSubject) return { index: 0, rotation: -22.5 };
+    const code = focusSubject.quadrant_code || "Q1-CAL";
+    const idx = Math.max(0, OCTANT_ORDER.indexOf(code));
+    const conf = octantSectorConfigs[code];
+    return {
+      index: idx,
+      rotation: conf ? -conf.centerAngle : -22.5,
+    };
+  }, [focusSubject, octantSectorConfigs]);
+
   // 当前主聚焦点扇区：0 ~ 7 (默认 0 即 Q1-CAL 居中正对视线)
-  const [activeSectorIndex, setActiveSectorIndex] = useState<number>(0);
-  const [currentRotation, setCurrentRotation] = useState<number>(-22.5); // 初始使 Q1-CAL (22.5°) 旋转到正面 0° 视线
+  const [activeSectorIndex, setActiveSectorIndex] = useState<number>(initialFocus.index);
+  const [currentRotation, setCurrentRotation] = useState<number>(initialFocus.rotation);
   const [hoveredSubject, setHoveredSubject] = useState<SubjectPoint | null>(null);
   const [hoveredSector, setHoveredSector] = useState<string | null>(null);
   const [anchorPos, setAnchorPos] = useState<{ x: number; y: number } | null>(null);
@@ -105,8 +129,8 @@ export default function CognitiveDome({
   // 物理交互与惯性阻尼 ref
   const isInteractingRef = useRef(false);
   const lastPointerXRef = useRef(0);
-  const targetRotationRef = useRef(-22.5);
-  const rotationRef = useRef(-22.5);
+  const targetRotationRef = useRef(initialFocus.rotation);
+  const rotationRef = useRef(initialFocus.rotation);
   const animFrameIdRef = useRef<number | null>(null);
   const wheelTimeoutRef = useRef<number | null>(null);
 
@@ -130,6 +154,12 @@ export default function CognitiveDome({
       targetRotationRef.current = -conf.centerAngle;
     }
   }, [octantSectorConfigs]);
+
+  useEffect(() => {
+    if (isNeighborhoodFocus && focusSubject) {
+      snapToSector(initialFocus.index);
+    }
+  }, [isNeighborhoodFocus, focusSubject, initialFocus.index, snapToSector]);
 
   // 物理平滑过渡循环 (阻尼弹簧逼近)
   useEffect(() => {
@@ -345,38 +375,49 @@ export default function CognitiveDome({
 
   // 计算受测者星辰在认知半球天幕上的落点与投影
   // 严格容纳于所属扇区的两条边界经线夹角内部！
+  const projectSubjectToDome = useCallback(
+    (sub: SubjectPoint) => {
+      const code = sub.quadrant_code || "Q1-CAL";
+      const conf = octantSectorConfigs[code] || octantSectorConfigs["Q1-CAL"];
+
+      let jitter = 0;
+      if (code === "Q6-GAM") jitter = (sub.calibration_bias - 0.25) * 24;
+      else if (code === "Q1-CAL") jitter = (((sub.m_ratio ?? 1) - 1) - ((sub.d_star ?? 0.7) - 0.7)) * 14;
+      else jitter = (sub.calibration_bias - 0.1) * 18;
+
+      const lon = conf.centerAngle + Math.max(-16, Math.min(16, jitter));
+      const dStar = sub.d_star ?? 0.5;
+      const mRatio = sub.m_ratio ?? 0.8;
+      const normMetric = Math.max(0.05, Math.min(0.95, (dStar / 1.0) * 0.55 + (mRatio / 2.0) * 0.45));
+      const phi = 24 + (1 - normMetric) * 58;
+
+      const proj = projectDome(phi, lon, 6);
+      const colorToken = computeMultivariateColor(sub.calibration_bias, sub.ive ?? 0.5);
+
+      return {
+        sub,
+        proj,
+        colorToken,
+        isHighLeverage: (sub.ive ?? 0.5) >= 0.7,
+      };
+    },
+    [projectDome, octantSectorConfigs]
+  );
+
   const projectedStars = useMemo(() => {
-    return subjects
-      .map((sub) => {
-        const code = sub.quadrant_code || "Q1-CAL";
-        const conf = octantSectorConfigs[code] || octantSectorConfigs["Q1-CAL"];
+    const mapped = subjects.map(projectSubjectToDome);
+    // 邻域聚焦模式保留全部 4D KNN 近邻（含背面象限），避免近邻在半球视图中凭空消失
+    return isNeighborhoodFocus ? mapped : mapped.filter((item) => item.proj.isFront);
+  }, [subjects, projectSubjectToDome, isNeighborhoodFocus]);
 
-        // 经度：所属扇区中心角 + 微抖动 (严格限制在 +- 16° 内，完全位于夹角中，绝不碰触边界线)
-        let jitter = 0;
-        if (code === "Q6-GAM") jitter = (sub.calibration_bias - 0.25) * 24;
-        else if (code === "Q1-CAL") jitter = (((sub.m_ratio ?? 1) - 1) - ((sub.d_star ?? 0.7) - 0.7)) * 14;
-        else jitter = (sub.calibration_bias - 0.1) * 18;
-
-        const lon = conf.centerAngle + Math.max(-16, Math.min(16, jitter));
-
-        // 纬度天顶距：高突破/高自洽汇聚于顶端 (phi 24°)，低分/探索散布于底沿 (phi 80°)
-        const dStar = sub.d_star ?? 0.5;
-        const mRatio = sub.m_ratio ?? 0.8;
-        const normMetric = Math.max(0.05, Math.min(0.95, (dStar / 1.0) * 0.55 + (mRatio / 2.0) * 0.45));
-        const phi = 24 + (1 - normMetric) * 58;
-
-        const proj = projectDome(phi, lon, 6);
-        const colorToken = computeMultivariateColor(sub.calibration_bias, sub.ive ?? 0.5);
-
-        return {
-          sub,
-          proj,
-          colorToken,
-          isHighLeverage: (sub.ive ?? 0.5) >= 0.7,
-        };
-      })
-      .filter((item) => item.proj.isFront); // 仅渲染正面半球
-  }, [subjects, projectDome, octantSectorConfigs]);
+  const projectedBackdropStars = useMemo(() => {
+    if (backdropSubjects.length === 0) return [];
+    const clusterIds = new Set(subjects.map((s) => s.id));
+    return backdropSubjects
+      .filter((s) => !clusterIds.has(s.id))
+      .map(projectSubjectToDome)
+      .filter((item) => item.proj.isFront);
+  }, [backdropSubjects, subjects, projectSubjectToDome]);
 
   const activeOctantCode = OCTANT_ORDER[activeSectorIndex];
   const activeConf = octantSectorConfigs[activeOctantCode];
@@ -386,6 +427,27 @@ export default function CognitiveDome({
     avgDStar: "--",
     avgMRatio: "--",
   };
+
+  const targetProjectedStar = useMemo(() => {
+    if (!isNeighborhoodFocus) return null;
+    return (
+      projectedStars.find(({ sub }) =>
+        focusSubject ? sub.id === focusSubject.id : Boolean(sub.is_current)
+      ) || null
+    );
+  }, [isNeighborhoodFocus, projectedStars, focusSubject]);
+
+  const activeViewBox = useMemo(() => {
+    if (!isNeighborhoodFocus || projectedStars.length === 0) {
+      return "0 0 880 560";
+    }
+    const pts = projectedStars.map(({ sub, proj }) => ({
+      x: proj.x,
+      y: proj.y,
+      isTarget: Boolean(focusSubject ? sub.id === focusSubject.id : sub.is_current),
+    }));
+    return computeFocusedViewBox(pts, 880, 560, 320);
+  }, [isNeighborhoodFocus, projectedStars, focusSubject]);
 
   return (
     <div
@@ -410,8 +472,10 @@ export default function CognitiveDome({
 
       {/* 认知半球天幕主 SVG 舞台 */}
       <svg
-        viewBox="0 0 880 560"
-        className="w-full h-full max-h-full max-w-full aspect-[880/560] object-contain overflow-visible z-10"
+        viewBox={activeViewBox}
+        className={`w-full h-full max-h-full max-w-full aspect-[880/560] object-contain ${
+          isNeighborhoodFocus ? "overflow-hidden" : "overflow-visible"
+        } z-10`}
       >
         <defs>
           {/* 天幕穹顶深空渐变 */}
@@ -433,6 +497,9 @@ export default function CognitiveDome({
         {/* ============================================================== */}
         {/* A. 认知半球天幕穹顶实体轮廓与立体阴影                          */}
         {/* ============================================================== */}
+        {focusSessionId && (
+          <rect x="0" y="0" width="880" height="560" rx="14" fill="#090a0f" />
+        )}
         <g className="select-none">
           {/* 1. 天幕主体实体 */}
           <path
@@ -724,10 +791,46 @@ export default function CognitiveDome({
         {/* ============================================================== */}
         {/* F. 受测者数据点 (精确附着于半球天幕上，近大远小立体缩放)       */}
         {/* ============================================================== */}
+        {projectedBackdropStars.length > 0 && (
+          <g data-testid="macro-backdrop" className="pointer-events-none">
+            {projectedBackdropStars.map(({ sub, proj }) => (
+              <circle
+                key={`dome-backdrop-${sub.id}`}
+                cx={proj.x}
+                cy={proj.y}
+                r={2.2 * proj.scale}
+                fill="#94a3b8"
+                opacity={0.22}
+              />
+            ))}
+          </g>
+        )}
+        {isNeighborhoodFocus && (
+          <NeighborhoodLinksLayer
+            keyPrefix="dome"
+            target={
+              targetProjectedStar
+                ? {
+                    sub: targetProjectedStar.sub,
+                    x: targetProjectedStar.proj.x,
+                    y: targetProjectedStar.proj.y,
+                    radius: 6.5 * targetProjectedStar.proj.scale,
+                  }
+                : null
+            }
+            nodes={projectedStars.map(({ sub, proj }) => ({
+              sub,
+              x: proj.x,
+              y: proj.y,
+              radius: 4.0 * proj.scale,
+            }))}
+          />
+        )}
         <g>
           {projectedStars.map(({ sub, proj, colorToken, isHighLeverage }) => {
             const isHovered = hoveredSubject?.id === sub.id;
-            const r = (isHovered ? 6.5 : 4.0) * proj.scale;
+            const isTarget = Boolean(focusSubject ? sub.id === focusSubject.id : sub.is_current);
+            const r = (isHovered || isTarget ? 6.5 : 4.0) * proj.scale;
             const starOpacity = Math.max(0.25, Math.min(1.0, (proj.cosPsi + 0.15) * 1.2));
 
             return (
@@ -747,6 +850,17 @@ export default function CognitiveDome({
               >
                 {/* 扩充点击响应面 */}
                 <circle cx={proj.x} cy={proj.y} r={14 * proj.scale} fill="transparent" />
+
+                {isTarget && (
+                  <circle
+                    cx={proj.x}
+                    cy={proj.y}
+                    r={r + 5}
+                    fill="none"
+                    stroke="#f59e0b"
+                    strokeWidth="1.8"
+                  />
+                )}
 
                 {/* 高杠杆外光环 */}
                 {isHighLeverage && (
@@ -778,6 +892,15 @@ export default function CognitiveDome({
 
                 {/* 白炽星核 */}
                 <circle cx={proj.x} cy={proj.y} r={1.1 * proj.scale} fill="#ffffff" opacity="0.9" />
+
+                {isNeighborhoodFocus && !isTarget && (
+                  <PeerDistanceBadge
+                    sub={sub}
+                    x={proj.x}
+                    y={proj.y}
+                    radius={r}
+                  />
+                )}
               </g>
             );
           })}

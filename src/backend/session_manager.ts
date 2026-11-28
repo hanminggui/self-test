@@ -20,6 +20,9 @@ import {
   SubjectSocialProfile,
   CohortScatterResponse,
   OctantDensityMetrics,
+  CognitiveNeighborhoodResponse,
+  MetricPercentileRank,
+  PercentileMetricKey,
   TrialResponse,
   SessionExecutionMetadata,
   TokenUsageStats,
@@ -39,12 +42,22 @@ import { generateSubjectCodename, generateMaskedCodename } from "./codename_gene
 import { getLocale, type SupportedLocale } from "../i18n";
 import type { SessionVisibilityPreference } from "../storage/user";
 import { validateVisibility } from "./user_validation";
-import { computeCognitiveSimilarity } from "../frontend/utils/manifoldUtils";
+import { computeCognitiveSimilarity, computeCognitiveDistance } from "../frontend/utils/manifoldUtils";
 
 export interface CohortScatterOptions {
   budgetPerOctant?: number;
   scope?: string;
   currentUserId?: string | null;
+  filterUserIds?: string[];
+  friendUserIds?: string[];
+}
+
+export interface CognitiveNeighborhoodOptions {
+  locale?: SupportedLocale;
+  k?: number;
+  scope?: "global" | "friends";
+  currentUserId?: string | null;
+  isAdmin?: boolean;
   filterUserIds?: string[];
   friendUserIds?: string[];
 }
@@ -1694,7 +1707,7 @@ export class SessionManager {
     GROUP BY COALESCE(c.quadrant_code, 'Q1-CAL')
   `;
 
-  private static readonly FALLBACK_SESSIONS_SQL = `
+  private static readonly SESSION_WITH_META_SELECT = `
     SELECT
       c.*,
       u.display_name as user_display_name,
@@ -1712,6 +1725,10 @@ export class SessionManager {
     FROM completed_sessions c
     LEFT JOIN users u ON c.user_id = u.id
     LEFT JOIN session_agent_metadata a ON c.id = a.session_id
+  `;
+
+  private static readonly FALLBACK_SESSIONS_SQL = `
+    ${SessionManager.SESSION_WITH_META_SELECT}
     ORDER BY c.created_at DESC
   `;
 
@@ -1890,6 +1907,184 @@ export class SessionManager {
     }
 
     return this.buildCohortScatterResponse(aggRows, sampledRows, currentSessionId, targetLocale, budget, usedSqlSampling, options);
+  }
+
+  private static readonly SINGLE_SESSION_WITH_META_SQL = `
+    ${SessionManager.SESSION_WITH_META_SELECT}
+    WHERE c.id = ?
+  `;
+
+  private computeMetricPercentile(
+    metric: PercentileMetricKey,
+    targetValue: number,
+    populationValues: number[],
+    higherIsBetter: boolean
+  ): MetricPercentileRank {
+    const sampleSize = populationValues.length;
+    if (sampleSize <= 1) {
+      return {
+        metric,
+        value: targetValue,
+        percentile: 100,
+        top_percent: 0,
+        sample_size: sampleSize,
+        insufficient_sample: true,
+      };
+    }
+
+    const eps = 1e-9;
+    let worse = 0;
+    let equal = 0;
+    const targetCompare = higherIsBetter ? targetValue : Math.abs(targetValue);
+
+    for (const v of populationValues) {
+      const peerCompare = higherIsBetter ? v : Math.abs(v);
+      if (Math.abs(peerCompare - targetCompare) <= eps) {
+        equal += 1;
+      } else if (higherIsBetter ? peerCompare < targetCompare : peerCompare > targetCompare) {
+        worse += 1;
+      }
+    }
+
+    const rawPercentile = ((worse + 0.5 * equal) / sampleSize) * 100;
+    const percentile = Math.round(rawPercentile * 10) / 10;
+    const topPercent = Math.round(Math.max(0, 100 - percentile) * 10) / 10;
+
+    return {
+      metric,
+      value: targetValue,
+      percentile,
+      top_percent: topPercent,
+      sample_size: sampleSize,
+      insufficient_sample: false,
+    };
+  }
+
+  private buildNeighborhoodPool(
+    targetRow: any,
+    candidateRows: any[]
+  ): { populationRows: any[]; peerCandidateRows: any[] } {
+    const seenUserIds = new Set<string>();
+    const populationRows: any[] = [targetRow];
+    const peerCandidateRows: any[] = [];
+
+    if (targetRow.user_id) {
+      seenUserIds.add(targetRow.user_id);
+    }
+
+    for (const r of candidateRows) {
+      if (r.id === targetRow.id) continue;
+      if (r.visibility === "private") continue;
+      if (r.user_id) {
+        if (seenUserIds.has(r.user_id)) continue;
+        seenUserIds.add(r.user_id);
+      }
+      populationRows.push(r);
+      peerCandidateRows.push(r);
+    }
+
+    return { populationRows, peerCandidateRows };
+  }
+
+  async getCognitiveNeighborhoodAsync(
+    sessionId: string,
+    options?: CognitiveNeighborhoodOptions
+  ): Promise<CognitiveNeighborhoodResponse> {
+    const targetLocale = options?.locale || getLocale();
+    const scope: "global" | "friends" = options?.scope === "friends" ? "friends" : "global";
+    const rawK = options?.k;
+    const k = typeof rawK === "number" && Number.isFinite(rawK) ? Math.max(1, Math.min(50, Math.floor(rawK))) : 15;
+
+    const targetRows = (await this.storage.query(SessionManager.SINGLE_SESSION_WITH_META_SQL, [sessionId])) || [];
+    const targetRow = targetRows[0];
+    if (!targetRow) {
+      throw new Error("Session not found");
+    }
+
+    const isOwner = Boolean(options?.currentUserId && targetRow.user_id && targetRow.user_id === options.currentUserId);
+    if (targetRow.visibility === "private" && !options?.isAdmin && !isOwner) {
+      throw new Error("Unauthorized: Private session");
+    }
+
+    let candidateRows: any[] = [];
+    if (options?.filterUserIds) {
+      if (options.filterUserIds.length > 0) {
+        const placeholders = options.filterUserIds.map(() => "?").join(",");
+        const scopedSql = `
+          ${SessionManager.SESSION_WITH_META_SELECT}
+          WHERE c.user_id IN (${placeholders})
+            AND (c.visibility IS NULL OR c.visibility != 'private')
+          ORDER BY c.created_at DESC
+        `;
+        candidateRows = (await this.storage.query(scopedSql, options.filterUserIds)) || [];
+      }
+    } else {
+      const globalSql = `
+        ${SessionManager.SESSION_WITH_META_SELECT}
+        WHERE (c.visibility IS NULL OR c.visibility != 'private')
+        ORDER BY c.created_at DESC
+      `;
+      candidateRows = (await this.storage.query(globalSql)) || [];
+    }
+
+    const { populationRows, peerCandidateRows } = this.buildNeighborhoodPool(targetRow, candidateRows);
+
+    const metricSpecs: Array<{
+      key: PercentileMetricKey;
+      extract: (r: any) => number;
+      higherIsBetter: boolean;
+    }> = [
+      { key: "accuracy", extract: (r) => Number(r.first_order_accuracy ?? 0.7), higherIsBetter: true },
+      { key: "d_prime", extract: (r) => Number(r.d_prime ?? 1.2), higherIsBetter: true },
+      { key: "m_ratio", extract: (r) => Number(r.m_ratio ?? 0.9), higherIsBetter: true },
+      { key: "calibration_bias", extract: (r) => Number(r.calibration_bias ?? 0.0), higherIsBetter: false },
+    ];
+
+    const percentiles = {} as CognitiveNeighborhoodResponse["percentiles"];
+    for (const spec of metricSpecs) {
+      percentiles[spec.key] = this.computeMetricPercentile(
+        spec.key,
+        spec.extract(targetRow),
+        populationRows.map(spec.extract),
+        spec.higherIsBetter
+      );
+    }
+
+    const targetSubject = this.mapRowToSubjectDataPoint(targetRow, targetLocale, sessionId, true, isOwner);
+    targetSubject.is_current = true;
+    targetSubject.is_self = true;
+    targetSubject.peer_distance = 0;
+    targetSubject.similarity = 100;
+    targetSubject.similarity_percentage = 100;
+
+    const targetVector = targetSubject.cognitive_manifold_vector || [0.5, 0.9, 0.0, 0.5];
+    const friendUserIds = options?.friendUserIds || [];
+
+    const rankedNeighbors = peerCandidateRows
+      .map((row) => {
+        const subject = this.mapRowToSubjectDataPoint(row, targetLocale, sessionId, true, false);
+        const peerVector = subject.cognitive_manifold_vector || [0.5, 0.9, 0.0, 0.5];
+        const dist = computeCognitiveDistance(targetVector, peerVector);
+        const similarity = computeCognitiveSimilarity(targetVector, peerVector);
+        subject.peer_distance = Math.round(dist * 10000) / 10000;
+        subject.similarity = similarity;
+        subject.similarity_percentage = similarity;
+        subject.is_friend = Boolean(row.user_id && friendUserIds.includes(row.user_id));
+        subject.is_self = false;
+        return subject;
+      })
+      .sort((a, b) => (a.peer_distance ?? 0) - (b.peer_distance ?? 0))
+      .slice(0, k);
+
+    return {
+      session_id: sessionId,
+      scope,
+      k,
+      population_size: populationRows.length,
+      target: targetSubject,
+      percentiles,
+      neighbors: rankedNeighbors,
+    };
   }
 
   public getAllCompletedSessions(locale?: SupportedLocale): SubjectDataPoint[] {

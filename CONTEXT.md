@@ -34,3 +34,15 @@ _Avoid_: Guest history list, multiple anonymous local sessions
 **Cognitive Asset**:
 An archetype identity (`Q1-CAL` through `Q8-DRI`) unlocked and collected by an authenticated user through claimed or completed assessments.
 _Avoid_: Badge, achievement tab
+
+**Cognitive Neighborhood**:
+The localized micro-cluster consisting of a target `Completed Session` and up to 15 nearest distinct peers in the normalized 4D cognitive manifold (`d_star`, `m_ratio`, `calibration_bias`, `ive`).
+_Avoid_: Friend circle, macro cohort, scatter dump
+
+**Percentile Rank**:
+A target `Completed Session`'s mid-rank standing (`0–100%`) on a single psychometric dimension against the non-private comparison pool, expressing the percentage of peers outperformed.
+_Avoid_: Raw rank index, leaderboard position
+
+**Peer Distance**:
+The normalized 4D Euclidean distance (and its complement, similarity percentage) between a target `Completed Session` and a neighbor within its `Cognitive Neighborhood`.
+_Avoid_: 2D screen distance, score delta

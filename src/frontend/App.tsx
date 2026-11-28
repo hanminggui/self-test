@@ -56,8 +56,11 @@ import {
 } from "./utils/sessionRoute";
 import { triggerNativeShare } from "./utils/shareUtils";
 import { UserNav } from "./components/auth/UserNav";
+import { VStack } from "@astryxdesign/core/VStack";
 import { AmbientManifoldBackdrop } from "./components/aesthetic/AmbientManifoldBackdrop";
 import { CognitiveManifoldSigil } from "./components/aesthetic/CognitiveManifoldSigil";
+import { CognitiveNeighborhoodPanel } from "./components/analytics/CognitiveNeighborhoodPanel";
+import { useCognitiveNeighborhood } from "./hooks/useCognitiveNeighborhood";
 
 interface TrialPayload {
   stimulus_id: string;
@@ -463,6 +466,9 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
   const [reportNotFound, setReportNotFound] = useState(false);
   const [copiedPermalink, setCopiedPermalink] = useState(false);
   const [lastSessionRecord, setLastSessionRecord] = useState<{ sessionId: string; timestamp: number } | null>(() => getLastCompletedSession());
+
+  const activeNeighborhoodSessionId = stage === "REPORT" ? report?.session_id : null;
+  const neighborhood = useCognitiveNeighborhood(activeNeighborhoodSessionId, locale);
 
   useEffect(() => {
     setPlaceholderCodename(generateRandomCodename(locale));
@@ -1642,6 +1648,24 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
 
               {/* 1-of-1 计算美学专属认知流形印记 */}
               <CognitiveManifoldSigil report={displayReport} isEn={isEn} />
+
+              {/* 4D 认知邻域 KNN 与同行百分位 (GitHub Issue #21) */}
+              <VStack align="stretch" justify="start">
+                <CognitiveNeighborhoodPanel
+                  data={neighborhood.data}
+                  backdropSubjects={neighborhood.backdropSubjects}
+                  showMacroBackdrop={neighborhood.showMacroBackdrop}
+                  onToggleMacroBackdrop={() =>
+                    neighborhood.setShowMacroBackdrop((prev) => !prev)
+                  }
+                  loading={neighborhood.loading}
+                  error={neighborhood.error}
+                  scope={neighborhood.scope}
+                  canUseFriendsScope={Boolean(user)}
+                  onScopeChange={neighborhood.setScope}
+                  onOpenReport={(peerSessionId) => loadReportById(peerSessionId, true)}
+                />
+              </VStack>
 
               {/* 专属特技谱系 */}
               <div className="space-y-4">

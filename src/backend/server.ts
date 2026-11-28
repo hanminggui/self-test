@@ -476,6 +476,57 @@ app.get("/api/sessions/:id/report", async (c) => {
   }
 });
 
+// 7a-2. Cognitive Neighborhood KNN & Percentile Ranks (GitHub Issue #21)
+app.get("/api/sessions/:id/neighborhood", async (c) => {
+  const id = c.req.param("id");
+  const locale = c.get("locale");
+  const scopeRaw = (c.req.query("scope") || "global").toLowerCase();
+  const scope: "global" | "friends" = scopeRaw === "friends" ? "friends" : "global";
+  const kParam = c.req.query("k");
+  const parsedK = kParam ? parseInt(kParam, 10) : undefined;
+  const k = Number.isFinite(parsedK) ? parsedK : 15;
+
+  const user = c.get("user");
+  const authHeader = c.req.header("Authorization") || "";
+  const tokenQuery = c.req.query("token") || "";
+  const isAdmin =
+    Boolean(ADMIN_PASSWORD) &&
+    (authHeader.replace("Bearer ", "") === ADMIN_PASSWORD || tokenQuery === ADMIN_PASSWORD);
+
+  if (scope === "friends" && !user) {
+    return c.json({ error: "Unauthorized" }, 401);
+  }
+
+  const sm = getSessionManagerForContext(c);
+  const um = getUserManagerForContext(c);
+  let filterUserIds: string[] | undefined;
+  let friendUserIds: string[] = [];
+
+  if (scope === "friends" && user) {
+    friendUserIds = await um.getFriendUserIds(user.id);
+    filterUserIds = [user.id, ...friendUserIds];
+  } else if (user) {
+    friendUserIds = await um.getFriendUserIds(user.id);
+  }
+
+  try {
+    const data = await sm.getCognitiveNeighborhoodAsync(id, {
+      locale,
+      k,
+      scope,
+      currentUserId: user?.id || null,
+      isAdmin,
+      filterUserIds,
+      friendUserIds,
+    });
+    return c.json(data);
+  } catch (e: any) {
+    const msg = e?.message || "Failed to load cognitive neighborhood";
+    const status = msg.includes("Unauthorized") ? 403 : msg.includes("not found") ? 404 : 400;
+    return c.json({ error: msg }, status);
+  }
+});
+
 // 7b. Public Read-Only Share Endpoints (GitHub Issue #8)
 app.get("/api/share/:id", async (c) => {
   const id = c.req.param("id");
