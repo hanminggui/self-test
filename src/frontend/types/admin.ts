@@ -40,6 +40,7 @@ export interface SubjectPoint {
   nickname?: string;
   similarity?: number;
   similarity_percentage?: number;
+  peer_distance?: number;
   is_friend?: boolean;
   is_self?: boolean;
 
