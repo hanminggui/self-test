@@ -3,7 +3,7 @@
  * Serves REST endpoints, independent admin portal, health probes, and frontend SPA.
  */
 
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { cors } from "hono/cors";
 import { getCookie, setCookie, deleteCookie } from "hono/cookie";
 import * as path from "path";
@@ -168,6 +168,50 @@ export const userManager: UserManager = new Proxy({} as UserManager, {
 
 export { oauthService, OAuthService };
 
+export const DEV_DEFAULT_USER: User = {
+  id: "usr_dev_explorer",
+  display_name: "Dev Explorer",
+  email: "dev@self-test.local",
+  avatar_url: null,
+  primary_provider: "github",
+  created_at: "2026-10-01T00:00:00.000Z",
+  updated_at: "2026-10-01T00:00:00.000Z",
+  metadata: {
+    badge: "Local Dev",
+    trust_level: 4,
+  },
+};
+
+export function isLocalDevEnvironment(): boolean {
+  if (typeof process === "undefined") return false;
+  if (process.env.NODE_ENV === "production" || process.env.NODE_ENV === "test") {
+    return false;
+  }
+  if (process.env.DEV_AUTO_LOGIN === "false" || process.env.DEV_AUTO_LOGIN === "0") {
+    return false;
+  }
+  return true;
+}
+
+export async function ensureDevUser(um: UserManager): Promise<User> {
+  try {
+    let user = await um.getUserById(DEV_DEFAULT_USER.id);
+    if (!user) {
+      user = await um.upsertUser({
+        id: DEV_DEFAULT_USER.id,
+        email: DEV_DEFAULT_USER.email,
+        display_name: DEV_DEFAULT_USER.display_name,
+        primary_provider: DEV_DEFAULT_USER.primary_provider,
+        avatar_url: DEV_DEFAULT_USER.avatar_url,
+        metadata: DEV_DEFAULT_USER.metadata,
+      });
+    }
+    return user;
+  } catch (err) {
+    return DEV_DEFAULT_USER;
+  }
+}
+
 // Cache D1-backed SessionManager and UserManager instances per D1 database binding
 const d1SessionManagers = new WeakMap<object, SessionManager>();
 const d1UserManagers = new WeakMap<object, UserManager>();
@@ -236,6 +280,18 @@ app.use("*", async (c, next) => {
       return next();
     }
   }
+
+  // Local development auto-login: if in local dev and user didn't explicitly log out into guest mode
+  if (isLocalDevEnvironment()) {
+    const isGuestLoggedOut = getCookie(c, "dev_guest_mode") === "1";
+    if (!isGuestLoggedOut) {
+      const um = getUserManagerForContext(c);
+      const devUser = await ensureDevUser(um);
+      c.set("user", devUser);
+      return next();
+    }
+  }
+
   c.set("user", null);
   return next();
 });
@@ -309,6 +365,7 @@ app.post("/api/sessions/start", async (c) => {
   const session = await sm.createSessionAsync({
     sessionId: body.session_id,
     userId,
+    visibility: body.visibility || user?.metadata?.default_visibility,
     referrerSessionId,
     subjectName: body.subject_name || (user ? user.display_name : undefined),
     subjectType: body.subject_type || SubjectType.HUMAN,
@@ -467,6 +524,36 @@ app.patch("/api/sessions/:id/metadata", async (c) => {
   }
 });
 
+// 7c. Update Session Visibility (GitHub Issue #15: Three-Tier Session Visibility Engine)
+const handleUpdateSessionVisibility = async (c: Context) => {
+  const id = c.req.param("id");
+  const body = await c.req.json().catch(() => ({}));
+  const visibility = body.visibility;
+  const user = c.get("user");
+  const authHeader = c.req.header("Authorization") || "";
+  const tokenQuery = c.req.query("token") || "";
+  const isAdmin = authHeader.replace("Bearer ", "") === ADMIN_PASSWORD || tokenQuery === ADMIN_PASSWORD;
+  const sm = getSessionManagerForContext(c);
+  try {
+    const res = await sm.updateSessionVisibilityAsync(id, visibility, user?.id, isAdmin);
+    return c.json(res);
+  } catch (e: any) {
+    const msg = e.message || "Failed to update visibility";
+    const status = msg.includes("Unauthorized")
+      ? 403
+      : msg.includes("Authentication required")
+      ? 401
+      : msg.includes("not found")
+      ? 404
+      : 400;
+    return c.json({ error: msg }, status);
+  }
+};
+
+app.patch("/api/sessions/:id/visibility", handleUpdateSessionVisibility);
+app.post("/api/sessions/:id/visibility", handleUpdateSessionVisibility);
+app.put("/api/sessions/:id/visibility", handleUpdateSessionVisibility);
+
 // 8. Cohort Scatter
 app.get("/api/cohort/scatter", async (c) => {
   const currentSessionId = c.req.query("current_session_id");
@@ -517,17 +604,139 @@ app.get("/api/leaderboard/overview", async (c) => {
   return c.json(overview);
 });
 
+// 8.2 Computational Aesthetics Data Endpoint for Historical Auditing
+app.get("/api/aesthetic/sessions", async (c) => {
+  const sm = getSessionManagerForContext(c);
+  try {
+    const sessionRows = await sm["storage"].query<any>(
+      "SELECT * FROM completed_sessions ORDER BY created_at DESC"
+    );
+    const recordRows = await sm["storage"].query<any>(
+      "SELECT session_id, trial_index, difficulty_level, is_correct_first_order, is_correct_final, action, confidence_level, hints_unlocked, score_delta, duration_ms FROM session_records ORDER BY session_id, trial_index ASC"
+    );
+
+    const trialsBySession: Record<string, any[]> = {};
+    for (const r of recordRows || []) {
+      if (!trialsBySession[r.session_id]) trialsBySession[r.session_id] = [];
+      trialsBySession[r.session_id].push({
+        trial_index: r.trial_index,
+        difficulty_level: r.difficulty_level ?? 0.5,
+        is_correct_first_order: Boolean(r.is_correct_first_order),
+        is_correct_final: Boolean(r.is_correct_final),
+        action: r.action,
+        confidence_level: r.confidence_level ?? 0.5,
+        hints_unlocked: r.hints_unlocked ?? 0,
+        score_delta: r.score_delta ?? 0,
+        duration_ms: r.duration_ms ?? 1000,
+      });
+    }
+
+    const sessions = (sessionRows || []).map((s: any) => {
+      const trials = trialsBySession[s.id] || [];
+      let sumConf = 0;
+      let sumDuration = 0;
+      let hintsCount = 0;
+      let correctFirstCount = 0;
+      let correctFinalCount = 0;
+
+      trials.forEach((t) => {
+        sumConf += t.confidence_level;
+        sumDuration += t.duration_ms;
+        if (t.hints_unlocked > 0) hintsCount++;
+        if (t.is_correct_first_order) correctFirstCount++;
+        if (t.is_correct_final) correctFinalCount++;
+      });
+
+      const avgConf = trials.length ? sumConf / trials.length : 0.5;
+      let varianceConf = 0;
+      trials.forEach((t) => {
+        varianceConf += Math.pow(t.confidence_level - avgConf, 2);
+      });
+      const stdConf = trials.length ? Math.sqrt(varianceConf / trials.length) : 0;
+      const avgDuration = trials.length ? sumDuration / trials.length : 0;
+
+      return {
+        id: s.id,
+        subject_name: s.subject_name || "Unknown Explorer",
+        subject_type: s.subject_type || "HUMAN",
+        created_at: s.created_at,
+        quadrant_code: s.quadrant_code,
+        metrics: {
+          d_prime: s.d_prime ?? 0,
+          meta_d_prime: s.meta_d_prime ?? 0,
+          m_ratio: s.m_ratio ?? 0,
+          calibration_bias: s.calibration_bias ?? 0,
+          brier_score: s.brier_score ?? 0,
+          first_order_accuracy: s.first_order_accuracy ?? (trials.length ? correctFirstCount / trials.length : 0),
+          second_order_accuracy: s.second_order_accuracy ?? (trials.length ? correctFinalCount / trials.length : 0),
+          reversals_count: s.reversals_count ?? 0,
+          ive: s.ive ?? 0,
+          coachability_index: s.coachability_index ?? 0,
+          total_duration_ms: s.total_duration_ms ?? sumDuration,
+          final_score: s.final_score ?? 0,
+          total_trials: s.total_trials ?? trials.length,
+        },
+        micro_metrics: {
+          avg_confidence: avgConf,
+          std_confidence: stdConf,
+          avg_duration_ms: avgDuration,
+          hint_trial_ratio: trials.length ? hintsCount / trials.length : 0,
+          trial_count: trials.length,
+        },
+        trials,
+      };
+    });
+
+    return c.json({ total: sessions.length, sessions });
+  } catch (err: any) {
+    return c.json({ error: err.message }, 500);
+  }
+});
+
 // --- Auth & OAuth Matrix Routes ---
 
 // Current User Profile
-app.get("/api/auth/me", (c) => {
-  const user = c.get("user");
+app.get("/api/auth/me", async (c) => {
+  let user = c.get("user");
+  if (!user && isLocalDevEnvironment()) {
+    const isGuestLoggedOut = getCookie(c, "dev_guest_mode") === "1";
+    if (!isGuestLoggedOut) {
+      const um = getUserManagerForContext(c);
+      user = await ensureDevUser(um);
+      c.set("user", user);
+    }
+  }
+  if (user && isLocalDevEnvironment() && !extractToken(c)) {
+    // Automatically issue and set auth cookie for browser persistence in local dev
+    const token = await createAuthToken(user);
+    setAuthCookie(c, token);
+  }
   return c.json({ user: user || null });
+});
+
+// Dev environment quick login
+app.all("/api/auth/dev-login", async (c) => {
+  if (process.env.NODE_ENV === "production") {
+    return c.json({ error: "Forbidden in production" }, 403);
+  }
+  deleteCookie(c, "dev_guest_mode", { path: "/" });
+  const um = getUserManagerForContext(c);
+  const devUser = await ensureDevUser(um);
+  const token = await createAuthToken(devUser);
+  setAuthCookie(c, token);
+  const redirect = c.req.query("redirect");
+  if (redirect) {
+    return c.redirect(redirect);
+  }
+  return c.json({ success: true, user: devUser, token });
 });
 
 // Logout
 app.post("/api/auth/logout", (c) => {
   clearAuthCookie(c);
+  if (isLocalDevEnvironment()) {
+    setCookie(c, "dev_guest_mode", "1", { path: "/" });
+  }
   return c.json({ success: true });
 });
 
@@ -1541,6 +1750,20 @@ app.get("/test", serveAsset({ path: "./dist/index.html" }));
 app.get("/test/*", serveAsset({ path: "./dist/index.html" }));
 app.get("/me", serveAsset({ path: "./dist/index.html" }));
 app.get("/me/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/noise", serveAsset({ path: "./dist/index.html" }));
+app.get("/noise/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/abstract", serveAsset({ path: "./dist/index.html" }));
+app.get("/abstract/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/aaabstract", serveAsset({ path: "./dist/index.html" }));
+app.get("/aaabstract/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/doodle", serveAsset({ path: "./dist/index.html" }));
+app.get("/doodle/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/dddoodle", serveAsset({ path: "./dist/index.html" }));
+app.get("/dddoodle/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/aesthetic-audit", serveAsset({ path: "./dist/index.html" }));
+app.get("/aesthetic-audit/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/audit-gallery", serveAsset({ path: "./dist/index.html" }));
+app.get("/audit-gallery/*", serveAsset({ path: "./dist/index.html" }));
 app.get("/*", async (c, next) => {
   if (c.req.path.startsWith("/api")) {
     return next();
@@ -1560,5 +1783,8 @@ export default {
 if (typeof import.meta !== "undefined" && (import.meta as any).main) {
   // Startup bootstrap: ensure local database storage is checked and ready before serving requests
   getDefaultSessionManager();
+  if (isLocalDevEnvironment()) {
+    ensureDevUser(getDefaultUserManager()).catch(console.error);
+  }
   printAdminBanner(HOST, PORT);
 }

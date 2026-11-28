@@ -9,6 +9,10 @@ import { DuelPage } from "./pages/DuelPage";
 import { GuestLandingPage } from "./pages/GuestLandingPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AssetsPage } from "./pages/AssetsPage";
+import { NoiseBackgroundTestPage } from "./pages/NoiseBackgroundTestPage";
+import { AaabstractPage } from "./pages/AaabstractPage";
+import { DoodleBackgroundPage } from "./pages/DoodleBackgroundPage";
+import { AestheticAuditPage } from "./pages/AestheticAuditPage";
 import { AppLayout } from "./components/layout/AppLayout";
 import { LocaleProvider } from "./contexts/LocaleContext";
 import { UserProvider, useUser } from "./contexts/UserContext";
@@ -16,6 +20,8 @@ import { GameEffectsProvider } from "./contexts/GameEffectsContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { resolveRouteView } from "./utils/sessionRoute";
 import { AuthModal } from "./components/auth/AuthModal";
+import { Theme as AstryxTheme } from "@astryxdesign/core/theme";
+import { themes, defaultThemeSlug } from "../astryx-themes";
 import "./index.css";
 
 const rootElement = document.getElementById("root");
@@ -103,6 +109,14 @@ const AppRouter: React.FC = () => {
     content = <SharePage />;
   } else if (resolved.view === "duel") {
     content = <DuelPage />;
+  } else if (resolved.view === "noise") {
+    content = <NoiseBackgroundTestPage onNavigate={navigate} />;
+  } else if (resolved.view === "abstract") {
+    content = <AaabstractPage onNavigate={navigate} />;
+  } else if (resolved.view === "doodle") {
+    content = <DoodleBackgroundPage onNavigate={navigate} />;
+  } else if (resolved.view === "aesthetic-audit") {
+    content = <AestheticAuditPage onNavigate={navigate} />;
   } else if (loading && locationState.pathname === "/") {
     // Avoid flashing Guest Landing Page while checking initial auth cookie on "/"
     content = (
@@ -138,15 +152,17 @@ const AppRouter: React.FC = () => {
 
 const Root: React.FC = () => {
   return (
-    <ThemeProvider>
-      <LocaleProvider>
-        <UserProvider>
-          <GameEffectsProvider>
-            <AppRouter />
-          </GameEffectsProvider>
-        </UserProvider>
-      </LocaleProvider>
-    </ThemeProvider>
+    <AstryxTheme theme={themes[defaultThemeSlug]}>
+      <ThemeProvider>
+        <LocaleProvider>
+          <UserProvider>
+            <GameEffectsProvider>
+              <AppRouter />
+            </GameEffectsProvider>
+          </UserProvider>
+        </LocaleProvider>
+      </ThemeProvider>
+    </AstryxTheme>
   );
 };
 
