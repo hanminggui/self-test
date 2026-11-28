@@ -4,9 +4,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "../src/frontend/contexts/ThemeContext";
 import { AstryxThemeBridge } from "../src/frontend/components/common/AstryxThemeBridge";
 import { LocaleProvider } from "../src/frontend/contexts/LocaleContext";
-import { computeFocusedViewBox } from "../src/frontend/utils/manifoldUtils";
-import CosmicGalaxyCompass from "../src/frontend/CosmicGalaxyCompass";
-import CognitiveDome from "../src/frontend/CognitiveDome";
 import { CognitiveNeighborhoodPanel } from "../src/frontend/components/analytics/CognitiveNeighborhoodPanel";
 import type { CognitiveNeighborhoodResponse } from "../src/backend/models";
 import type { SubjectPoint } from "../src/frontend/types/admin";
@@ -67,7 +64,7 @@ function renderWithProviders(node: React.ReactElement): string {
   );
 }
 
-describe("Cognitive Neighborhood UI & 3D Camera Focus", () => {
+describe("Cognitive Neighborhood Static Panel", () => {
   const origWindow = (globalThis as any).window;
   const origLs = (globalThis as any).localStorage;
 
@@ -76,83 +73,7 @@ describe("Cognitive Neighborhood UI & 3D Camera Focus", () => {
     (globalThis as any).localStorage = origLs;
   });
 
-  test("computeFocusedViewBox zooms around clustered points while preserving 880:560 aspect ratio and canvas bounds", () => {
-    const vb = computeFocusedViewBox(
-      [
-        { x: 430, y: 270, isTarget: true },
-        { x: 455, y: 295 },
-        { x: 410, y: 260 },
-      ],
-      880,
-      560
-    );
-    const parts = vb.split(" ").map(Number);
-    expect(parts.length).toBe(4);
-    const [vx, vy, vw, vh] = parts;
-    expect(vx).toBeGreaterThan(0);
-    expect(vy).toBeGreaterThan(0);
-    expect(vw).toBeLessThan(880);
-    expect(vh).toBeLessThan(560);
-    expect(vx + vw).toBeLessThanOrEqual(880.1);
-    expect(vy + vh).toBeLessThanOrEqual(560.1);
-  });
-
-  test("CosmicGalaxyCompass and CognitiveDome render neighborhood links, peer distance badges, and focused viewBox", () => {
-    const target = makeSubject("target-1", "Explorer Target", {
-      is_current: true,
-      is_self: true,
-      peer_distance: 0,
-      similarity: 100,
-    });
-    const peer1 = makeSubject("peer-1", "Vega Neighbor", {
-      d_star: 0.76,
-      m_ratio: 0.94,
-      calibration_bias: 0.04,
-      peer_distance: 0.025,
-      similarity: 97,
-    });
-    const peer2 = makeSubject("peer-2", "Lyra Neighbor", {
-      d_star: 0.72,
-      m_ratio: 0.88,
-      calibration_bias: 0.01,
-      peer_distance: 0.045,
-      similarity: 95,
-    });
-
-    const octantStatsMap: any = {
-      "Q1-CAL": { count: 3, percentage: "100%", avgDStar: "0.75", avgMRatio: "0.91", avgScore: 120 },
-    };
-
-    const compassHtml = renderWithProviders(
-      <CosmicGalaxyCompass
-        subjects={[target, peer1, peer2]}
-        onOpenReport={() => {}}
-        octantStatsMap={octantStatsMap}
-        focusSessionId="target-1"
-        isNeighborhoodFocus={true}
-      />
-    );
-    expect(compassHtml).toContain('data-testid="neighborhood-links"');
-    expect(compassHtml).toContain('data-testid="peer-distance-badge"');
-    expect(compassHtml).toContain("97% Δ0.03");
-    expect(compassHtml).not.toContain('viewBox="0 0 880 560"');
-
-    const domeHtml = renderWithProviders(
-      <CognitiveDome
-        subjects={[target, peer1, peer2]}
-        onOpenReport={() => {}}
-        octantStatsMap={octantStatsMap}
-        focusSessionId="target-1"
-        isNeighborhoodFocus={true}
-      />
-    );
-    expect(domeHtml).toContain('data-testid="neighborhood-links"');
-    expect(domeHtml).toContain('data-testid="peer-distance-badge"');
-    expect(domeHtml).toContain("97% Δ0.03");
-    expect(domeHtml).not.toContain('viewBox="0 0 880 560"');
-  });
-
-  test("CognitiveNeighborhoodPanel renders 4 percentile badges, view switcher, and KNN peer rows with distances", () => {
+  test("CognitiveNeighborhoodPanel renders static percentile cards and KNN peer list without heavy 3D star-map SVGs", () => {
     const target = makeSubject("target-1", "Explorer Target", { is_current: true, is_self: true });
     const neighbor = makeSubject("peer-1", "Orion Peer", {
       peer_distance: 0.038,
@@ -193,7 +114,10 @@ describe("Cognitive Neighborhood UI & 3D Camera Focus", () => {
     expect(html).toContain("Orion Peer");
     expect(html).toContain("96%");
     expect(html).toContain("0.038");
-    expect(html).toContain('data-testid="neighborhood-links"');
+    // Must not mount heavy 3D star-map compass or dome
+    expect(html).not.toContain('viewBox="0 0 880 560"');
+    expect(html).not.toContain("Cosmic Compass");
+    expect(html).not.toContain("3D Dome");
 
     // Insufficient sample size must show 0 progress rather than 100% full bar
     const sparseHtml = renderWithProviders(

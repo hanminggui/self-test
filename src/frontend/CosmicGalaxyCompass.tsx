@@ -8,12 +8,8 @@ import {
 import { getOctantSectorConfigs, getAxisDetailedInfo, OCTANT_SECTOR_CONFIGS } from "./constants/adminConstants";
 import { useLocale } from "./contexts/LocaleContext";
 
-import { computeFocusedViewBox, resolveFocusSubject } from "./utils/manifoldUtils";
-import { NeighborhoodLinksLayer, PeerDistanceBadge } from "./components/analytics/NeighborhoodSvgOverlay";
-
 interface CosmicGalaxyCompassProps {
   subjects: SubjectPoint[];
-  backdropSubjects?: SubjectPoint[];
   onOpenReport: (sessionId: string) => void;
   octantStatsMap: Record<
     string,
@@ -23,8 +19,6 @@ interface CosmicGalaxyCompassProps {
   onToggleRotating?: () => void;
   onHoverStatusChange?: (statusText: string | null) => void;
   onActiveSectorChange?: (octantCode: string) => void;
-  focusSessionId?: string;
-  isNeighborhoodFocus?: boolean;
 }
 
 export const GALAXY_CX = 440;
@@ -348,15 +342,12 @@ export function getCurvatureOffsetDeg(r: number, angularVelocity: number): numbe
  */
 export default function CosmicGalaxyCompass({
   subjects,
-  backdropSubjects = [],
   onOpenReport,
   octantStatsMap,
   isRotating: externalIsRotating,
   onToggleRotating,
   onHoverStatusChange,
   onActiveSectorChange,
-  focusSessionId,
-  isNeighborhoodFocus = false,
 }: CosmicGalaxyCompassProps) {
   const { locale } = useLocale();
   const isEn = locale === "en-US";
@@ -365,26 +356,11 @@ export default function CosmicGalaxyCompass({
 
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const focusSubject = useMemo(
-    () => resolveFocusSubject(subjects, focusSessionId),
-    [subjects, focusSessionId]
-  );
-
-  const initialFocusRotation = useMemo(() => {
-    if (!isNeighborhoodFocus || !focusSubject) return 0;
-    const conf = octantSectorConfigs[focusSubject.quadrant_code || "Q1-CAL"];
-    return conf ? (180 - conf.centerAngle + 360) % 360 : 0;
-  }, [isNeighborhoodFocus, focusSubject, octantSectorConfigs]);
-
   // 动画与手势状态
-  const [rotation, setRotation] = useState(initialFocusRotation);
-  const [velocity, setVelocity] = useState(isNeighborhoodFocus ? 0 : 0.16);
-  const [internalIsRotating] = useState(true);
-  const isRotating = isNeighborhoodFocus
-    ? false
-    : externalIsRotating !== undefined
-    ? externalIsRotating
-    : internalIsRotating;
+  const [rotation, setRotation] = useState(0);
+  const [velocity, setVelocity] = useState(0.16);
+  const [internalIsRotating, setInternalIsRotating] = useState(true);
+  const isRotating = externalIsRotating !== undefined ? externalIsRotating : internalIsRotating;
 
   // 悬浮状态
   const [hoveredSubject, setHoveredSubject] = useState<SubjectPoint | null>(null);
@@ -406,22 +382,10 @@ export default function CosmicGalaxyCompass({
   }, [hoveredOctant, hoveredAxis, onHoverStatusChange, octantSectorConfigs, isEn]);
 
   // 动能物理引擎 Ref
-  const rotationRef = useRef(initialFocusRotation);
+  const rotationRef = useRef(0);
   const lastRenderedRotRef = useRef(-999);
   const lastRenderedVelRef = useRef(-999);
-  const angularVelocityRef = useRef(isNeighborhoodFocus ? 0 : 0.16);
-
-  useEffect(() => {
-    if (isNeighborhoodFocus && focusSubject) {
-      rotationRef.current = initialFocusRotation;
-      angularVelocityRef.current = 0;
-      setRotation(initialFocusRotation);
-      setVelocity(0);
-    } else if (!isNeighborhoodFocus) {
-      angularVelocityRef.current = 0.16;
-      setVelocity(0.16);
-    }
-  }, [isNeighborhoodFocus, focusSubject, initialFocusRotation]);
+  const angularVelocityRef = useRef(0.16);
   const isInteractingRef = useRef(false);
   const lastPointerXRef = useRef(0);
   const lastPointerTimeRef = useRef(0);
@@ -539,23 +503,6 @@ export default function CosmicGalaxyCompass({
     window.addEventListener("pointercancel", handleWindowPointerUp);
   };
 
-  // 预先缓存宏观背景星球极坐标（排除已在微簇内的主体）
-  const backdropPolars = useMemo(() => {
-    if (backdropSubjects.length === 0) return [];
-    const clusterIds = new Set(subjects.map((s) => s.id));
-    return backdropSubjects
-      .filter((sub) => !clusterIds.has(sub.id))
-      .map((sub) => ({ sub, polar: getSubjectPolar(sub) }));
-  }, [backdropSubjects, subjects]);
-
-  const projectedBackdrop = useMemo(() => {
-    return backdropPolars.map(({ sub, polar }) => {
-      const curveOffset = getCurvatureOffsetDeg(polar.r, velocity);
-      const proj = project3D(polar.r, polar.deg + rotation + curveOffset, 0, GALAXY_CX, GALAXY_CY, 45, 680);
-      return { sub, proj, r: Math.max(1.8, 2.8 * proj.scale) };
-    });
-  }, [backdropPolars, rotation, velocity]);
-
   // 预先缓存所有受测者星球的极坐标
   const subjectPolars = useMemo(() => {
     return subjects.map((sub) => ({
@@ -634,27 +581,6 @@ export default function CosmicGalaxyCompass({
     return points.join(" ") + " Z";
   };
 
-  const activeViewBox = useMemo(() => {
-    if (!isNeighborhoodFocus || projectedPlanets.length === 0) {
-      return "0 0 880 560";
-    }
-    const pts = projectedPlanets.map(({ sub, proj }) => ({
-      x: proj.x,
-      y: proj.y,
-      isTarget: Boolean(focusSubject ? sub.id === focusSubject.id : sub.is_current),
-    }));
-    return computeFocusedViewBox(pts, 880, 560, 320);
-  }, [isNeighborhoodFocus, projectedPlanets, focusSubject]);
-
-  const targetProjectedPlanet = useMemo(() => {
-    if (!isNeighborhoodFocus) return null;
-    return (
-      projectedPlanets.find(({ sub }) =>
-        focusSubject ? sub.id === focusSubject.id : Boolean(sub.is_current)
-      ) || null
-    );
-  }, [isNeighborhoodFocus, projectedPlanets, focusSubject]);
-
   return (
     <div
       ref={containerRef}
@@ -664,12 +590,7 @@ export default function CosmicGalaxyCompass({
         background: "transparent",
       }}
     >
-      <svg
-        viewBox={activeViewBox}
-        className={`w-full h-full max-h-full max-w-full aspect-[880/560] object-contain ${
-          isNeighborhoodFocus ? "overflow-hidden" : "overflow-visible"
-        } pointer-events-auto`}
-      >
+      <svg viewBox="0 0 880 560" className="w-full h-full max-h-full max-w-full aspect-[880/560] object-contain overflow-visible pointer-events-auto">
           <defs>
             {/* 1. 恒星引力核心光晕 */}
             <radialGradient id="galactic-core-glow" cx="50%" cy="50%" r="50%">
@@ -732,9 +653,6 @@ export default function CosmicGalaxyCompass({
           {/* ============================================================== */}
           {/* A. 银河可见微星尘与深空背景 (淡淡的一小点颜色，围绕星盘聚拢)  */}
           {/* ============================================================== */}
-          {focusSessionId && (
-            <rect x="0" y="0" width="880" height="560" rx="14" fill="#090a0f" />
-          )}
           <g className="pointer-events-none select-none">
             {/* 1. 远深空背景恒星点 (极淡微星背景) */}
             {STARFIELD_STARS.map((star) => (
@@ -1069,41 +987,6 @@ export default function CosmicGalaxyCompass({
           {/* ============================================================== */}
           {/* F. 受测者 3D 星球渲染 (近大远小、立体球体渐变、土星环、Z-Sort)  */}
           {/* ============================================================== */}
-          {projectedBackdrop.length > 0 && (
-            <g data-testid="macro-backdrop" className="pointer-events-none">
-              {projectedBackdrop.map(({ sub, proj, r }) => (
-                <circle
-                  key={`galaxy-backdrop-${sub.id}`}
-                  cx={proj.x}
-                  cy={proj.y}
-                  r={r}
-                  fill="#94a3b8"
-                  opacity={0.22}
-                />
-              ))}
-            </g>
-          )}
-          {isNeighborhoodFocus && (
-            <NeighborhoodLinksLayer
-              keyPrefix="galaxy"
-              target={
-                targetProjectedPlanet
-                  ? {
-                      sub: targetProjectedPlanet.sub,
-                      x: targetProjectedPlanet.proj.x,
-                      y: targetProjectedPlanet.proj.y,
-                      radius: targetProjectedPlanet.screenR,
-                    }
-                  : null
-              }
-              nodes={projectedPlanets.map(({ sub, proj, screenR }) => ({
-                sub,
-                x: proj.x,
-                y: proj.y,
-                radius: screenR,
-              }))}
-            />
-          )}
           <g>
             {projectedPlanets.map(({ sub, proj, screenR, opacity }) => {
               const isHovered = hoveredSubject?.id === sub.id;
@@ -1236,17 +1119,6 @@ export default function CosmicGalaxyCompass({
                       />
                     </>
                   )}
-
-                  {isNeighborhoodFocus &&
-                    !sub.is_current &&
-                    sub.id !== focusSubject?.id && (
-                      <PeerDistanceBadge
-                        sub={sub}
-                        x={proj.x}
-                        y={proj.y}
-                        radius={planetR}
-                      />
-                    )}
                 </g>
               );
             })}

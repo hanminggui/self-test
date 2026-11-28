@@ -1,8 +1,7 @@
-import React, { useMemo, useState } from "react";
-import { Compass, Orbit, Users, Globe, Focus, Maximize2, Layers } from "lucide-react";
+import React from "react";
+import { Users, Globe } from "lucide-react";
 import { Avatar } from "@astryxdesign/core/Avatar";
 import { Banner } from "@astryxdesign/core/Banner";
-import { Button } from "@astryxdesign/core/Button";
 import { Card } from "@astryxdesign/core/Card";
 import { Grid } from "@astryxdesign/core/Grid";
 import { Heading } from "@astryxdesign/core/Heading";
@@ -15,24 +14,16 @@ import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/Segme
 import { Spinner } from "@astryxdesign/core/Spinner";
 import { Text } from "@astryxdesign/core/Text";
 import { VStack } from "@astryxdesign/core/VStack";
-import CosmicGalaxyCompass from "../../CosmicGalaxyCompass";
-import CognitiveDome from "../../CognitiveDome";
 import { useLocale } from "../../contexts/LocaleContext";
 import { getOctantSectorConfigs } from "../../constants/adminConstants";
-import { toSubjectPoint } from "../../utils/manifoldUtils";
 import type {
   CognitiveNeighborhoodResponse,
   MetricPercentileRank,
   PercentileMetricKey,
-  SubjectDataPoint,
 } from "../../../backend/models";
-import type { OctantStatsMap, SubjectPoint } from "../../types/admin";
 
 interface CognitiveNeighborhoodPanelProps {
   data: CognitiveNeighborhoodResponse | null;
-  backdropSubjects?: SubjectDataPoint[];
-  showMacroBackdrop?: boolean;
-  onToggleMacroBackdrop?: () => void;
   loading: boolean;
   error?: string | null;
   scope: "global" | "friends";
@@ -75,39 +66,8 @@ const PERCENTILE_CARD_SPECS: PercentileMeta[] = [
   },
 ];
 
-function buildLocalOctantStats(subjects: SubjectPoint[]): OctantStatsMap {
-  const stats: OctantStatsMap = {};
-  const total = subjects.length || 1;
-  const groups: Record<string, SubjectPoint[]> = {};
-
-  for (const s of subjects) {
-    const code = s.quadrant_code || "Q1-CAL";
-    if (!groups[code]) groups[code] = [];
-    groups[code].push(s);
-  }
-
-  for (const [code, list] of Object.entries(groups)) {
-    const count = list.length;
-    const avgDStar = list.reduce((sum, s) => sum + (s.d_star ?? 0.5), 0) / count;
-    const avgMRatio = list.reduce((sum, s) => sum + (s.m_ratio ?? 0.9), 0) / count;
-    const avgScore = list.reduce((sum, s) => sum + (s.final_score ?? 0), 0) / count;
-    stats[code] = {
-      count,
-      percentage: `${Math.round((count / total) * 100)}%`,
-      avgDStar: avgDStar.toFixed(2),
-      avgMRatio: avgMRatio.toFixed(2),
-      avgScore: Math.round(avgScore),
-    };
-  }
-
-  return stats;
-}
-
 export const CognitiveNeighborhoodPanel: React.FC<CognitiveNeighborhoodPanelProps> = ({
   data,
-  backdropSubjects = [],
-  showMacroBackdrop = false,
-  onToggleMacroBackdrop,
   loading,
   error,
   scope,
@@ -118,21 +78,6 @@ export const CognitiveNeighborhoodPanel: React.FC<CognitiveNeighborhoodPanelProp
   const { locale } = useLocale();
   const isEn = String(locale).toLowerCase().startsWith("en");
   const octantConfigs = getOctantSectorConfigs(locale);
-
-  const [visualizerMode, setVisualizerMode] = useState<"compass" | "dome">("compass");
-  const [isFocusZoom, setIsFocusZoom] = useState(true);
-
-  const clusterSubjects = useMemo<SubjectPoint[]>(() => {
-    if (!data) return [];
-    return [data.target, ...(data.neighbors || [])].map(toSubjectPoint);
-  }, [data]);
-
-  const normalizedBackdrop = useMemo<SubjectPoint[]>(() => {
-    if (!showMacroBackdrop || backdropSubjects.length === 0) return [];
-    return backdropSubjects.map(toSubjectPoint);
-  }, [showMacroBackdrop, backdropSubjects]);
-
-  const octantStatsMap = useMemo(() => buildLocalOctantStats(clusterSubjects), [clusterSubjects]);
 
   const formatStandingText = (rank: MetricPercentileRank) => {
     if (rank.insufficient_sample) {
@@ -203,7 +148,6 @@ export const CognitiveNeighborhoodPanel: React.FC<CognitiveNeighborhoodPanelProp
 
         {data && (
           <VStack gap={4} width="100%">
-            {/* 4 Percentile Rank Cards */}
             <Grid columns={{ minWidth: 165, max: 4 }} gap={3} width="100%">
               {PERCENTILE_CARD_SPECS.map((spec) => {
                 const rank = data.percentiles[spec.key];
@@ -244,81 +188,6 @@ export const CognitiveNeighborhoodPanel: React.FC<CognitiveNeighborhoodPanelProp
               })}
             </Grid>
 
-            {/* Focused 3D Dome / Cosmic Compass Single-Slot Switcher */}
-            <Card padding={3} variant="default">
-              <VStack gap={3} width="100%">
-                <HStack justify="between" align="center" wrap="wrap" gap={2} width="100%">
-                  <SegmentedControl
-                    label={isEn ? "3D Visualizer Mode" : "3D 流形视图切换"}
-                    size="md"
-                    value={visualizerMode}
-                    onChange={(val) => setVisualizerMode(val === "dome" ? "dome" : "compass")}
-                  >
-                    <SegmentedControlItem
-                      value="compass"
-                      label={isEn ? "Cosmic Compass" : "星系罗盘"}
-                      icon={<Icon icon={Compass} size="sm" />}
-                    />
-                    <SegmentedControlItem
-                      value="dome"
-                      label={isEn ? "3D Dome" : "认知穹顶"}
-                      icon={<Icon icon={Orbit} size="sm" />}
-                    />
-                  </SegmentedControl>
-
-                  <HStack gap={2} wrap="wrap">
-                    {onToggleMacroBackdrop && (
-                      <Button
-                        size="md"
-                        variant={showMacroBackdrop ? "primary" : "secondary"}
-                        icon={<Icon icon={Layers} size="sm" />}
-                        label={isEn ? "Macro Backdrop" : "宏观星海背景"}
-                        onClick={onToggleMacroBackdrop}
-                      />
-                    )}
-                    <Button
-                      size="md"
-                      variant="secondary"
-                      icon={<Icon icon={isFocusZoom ? Maximize2 : Focus} size="sm" />}
-                      label={
-                        isFocusZoom
-                          ? isEn
-                            ? "Full Orbit"
-                            : "全景视角"
-                          : isEn
-                          ? "Focus Cluster"
-                          : "聚焦微簇"
-                      }
-                      onClick={() => setIsFocusZoom((prev) => !prev)}
-                    />
-                  </HStack>
-                </HStack>
-
-                <VStack width="100%" height={360}>
-                  {visualizerMode === "compass" ? (
-                    <CosmicGalaxyCompass
-                      subjects={clusterSubjects}
-                      backdropSubjects={normalizedBackdrop}
-                      octantStatsMap={octantStatsMap}
-                      onOpenReport={onOpenReport}
-                      focusSessionId={data.session_id}
-                      isNeighborhoodFocus={isFocusZoom}
-                    />
-                  ) : (
-                    <CognitiveDome
-                      subjects={clusterSubjects}
-                      backdropSubjects={normalizedBackdrop}
-                      octantStatsMap={octantStatsMap}
-                      onOpenReport={onOpenReport}
-                      focusSessionId={data.session_id}
-                      isNeighborhoodFocus={isFocusZoom}
-                    />
-                  )}
-                </VStack>
-              </VStack>
-            </Card>
-
-            {/* Nearest 15 Peers List */}
             {data.neighbors.length > 0 ? (
               <List
                 density="balanced"
