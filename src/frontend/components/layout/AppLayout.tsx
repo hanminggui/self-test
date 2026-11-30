@@ -17,6 +17,7 @@ import {
   FileText,
   Layers,
   LogIn,
+  Trophy,
 } from "lucide-react";
 import { useUser } from "../../contexts/UserContext";
 import { useLocale } from "../../contexts/LocaleContext";
@@ -131,6 +132,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   const cleanPath = (currentPath || "/").replace(/\/+$/, "") || "/";
   const isTestActive = cleanPath === "/" || cleanPath === "/test";
   const isHistoryActive = cleanPath === "/history" || cleanPath === "/me";
+  const isLeaderboardActive = cleanPath === "/leaderboard" || cleanPath.startsWith("/leaderboard/");
   const isAssetsActive = cleanPath === "/assets";
   const isSettingsActive = cleanPath === "/settings" || cleanPath === "/me/settings";
 
@@ -152,6 +154,15 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
       label: t.profile?.tabHistory || (isEn ? "Manifold & History" : "评测历史与流形"),
       accent: "text-indigo-400",
       badge: recentSessions.length > 0 ? String(recentSessions.length) : null,
+    },
+    {
+      key: "leaderboard",
+      path: "/leaderboard",
+      active: isLeaderboardActive,
+      icon: Trophy,
+      label: isEn ? "Leaderboard" : "认知排行榜",
+      accent: "text-amber-500",
+      badge: null,
     },
   ];
 

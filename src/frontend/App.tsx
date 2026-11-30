@@ -27,6 +27,7 @@ import {
   Globe,
   EyeOff,
   Swords,
+  Trophy,
 } from "lucide-react";
 
 import { generateSubjectCodename as generateRandomCodename } from "../backend/codename_generator";
@@ -56,11 +57,8 @@ import {
 } from "./utils/sessionRoute";
 import { triggerNativeShare } from "./utils/shareUtils";
 import { UserNav } from "./components/auth/UserNav";
-import { VStack } from "@astryxdesign/core/VStack";
 import { AmbientManifoldBackdrop } from "./components/aesthetic/AmbientManifoldBackdrop";
 import { CognitiveManifoldSigil } from "./components/aesthetic/CognitiveManifoldSigil";
-import { CognitiveNeighborhoodPanel } from "./components/analytics/CognitiveNeighborhoodPanel";
-import { useCognitiveNeighborhood } from "./hooks/useCognitiveNeighborhood";
 
 interface TrialPayload {
   stimulus_id: string;
@@ -466,9 +464,6 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
   const [reportNotFound, setReportNotFound] = useState(false);
   const [copiedPermalink, setCopiedPermalink] = useState(false);
   const [lastSessionRecord, setLastSessionRecord] = useState<{ sessionId: string; timestamp: number } | null>(() => getLastCompletedSession());
-
-  const activeNeighborhoodSessionId = stage === "REPORT" ? report?.session_id : null;
-  const neighborhood = useCognitiveNeighborhood(activeNeighborhoodSessionId, locale);
 
   useEffect(() => {
     setPlaceholderCodename(generateRandomCodename(locale));
@@ -1649,19 +1644,6 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
               {/* 1-of-1 计算美学专属认知流形印记 */}
               <CognitiveManifoldSigil report={displayReport} isEn={isEn} />
 
-              {/* 4D 认知邻域 KNN 与同行百分位 (GitHub Issue #21) */}
-              <VStack align="stretch" justify="start">
-                <CognitiveNeighborhoodPanel
-                  data={neighborhood.data}
-                  loading={neighborhood.loading}
-                  error={neighborhood.error}
-                  scope={neighborhood.scope}
-                  canUseFriendsScope={Boolean(user)}
-                  onScopeChange={neighborhood.setScope}
-                  onOpenReport={(peerSessionId) => loadReportById(peerSessionId, true)}
-                />
-              </VStack>
-
               {/* 专属特技谱系 */}
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
@@ -1892,6 +1874,17 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
                 >
                   <Sparkles className="w-4 h-4 text-stone-950 dark:text-[#08080C]" />
                   <span>{isEn ? "Generate Poster" : "生成专属海报"}</span>
+                </button>
+
+                {/* 独立排行榜与 4D 认知邻域入口 */}
+                <button
+                  type="button"
+                  data-testid="report-open-leaderboard-btn"
+                  onClick={() => navigateTo(`/leaderboard?session_id=${encodeURIComponent(displayReport.session_id)}`)}
+                  className="w-full sm:w-auto min-h-[44px] px-6 py-3.5 rounded-2xl bg-white dark:bg-[#12121C] hover:bg-stone-50 dark:hover:bg-white/10 text-stone-900 dark:text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all border-2 border-stone-900 dark:border-white/20 shadow-[0_3px_0_#1c1917] dark:shadow-none active:translate-y-1 active:shadow-none"
+                >
+                  <Trophy className="w-4 h-4 text-amber-600 dark:text-[#CCFF00]" />
+                  <span>{isEn ? "Leaderboard & Peers" : "认知排行榜"}</span>
                 </button>
 
                 {/* 优先调起移动端系统原生 Web Share API / 剪贴板分享 */}

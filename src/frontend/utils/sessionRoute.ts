@@ -330,6 +330,7 @@ export type AppViewType =
   | "test"
   | "report"
   | "history"
+  | "leaderboard"
   | "settings"
   | "assets"
   | "share"
@@ -358,7 +359,9 @@ export function resolveRouteView(
   search: string = typeof window !== "undefined" ? window.location.search : "",
   hash: string = typeof window !== "undefined" ? window.location.hash : ""
 ): ResolvedRouteView {
-  const cleanPath = (pathname || "/").replace(/\/+$/, "") || "/";
+  const rawInput = pathname || "/";
+  const pathPart = rawInput.split(/[?#]/)[0] || "/";
+  const cleanPath = pathPart.replace(/\/+$/, "") || "/";
 
   // 1. 始终在 App Layout 外的特殊/公共页面
   if (cleanPath === "/admin" || cleanPath.startsWith("/admin/")) {
@@ -426,6 +429,9 @@ export function resolveRouteView(
   }
   if (cleanPath === "/history" || cleanPath.startsWith("/history/")) {
     return { view: "history", inAppLayout: isAuthenticated };
+  }
+  if (cleanPath === "/leaderboard" || cleanPath.startsWith("/leaderboard/")) {
+    return { view: "leaderboard", inAppLayout: isAuthenticated };
   }
   if (cleanPath === "/settings" || cleanPath.startsWith("/settings/")) {
     return { view: "settings", inAppLayout: isAuthenticated };

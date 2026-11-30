@@ -17,9 +17,9 @@ Issue #21 introduces individualized peer comparison on assessment reports and th
    - **Distinct-Peer Deduplication**: Authenticated users contribute at most their latest visible session to the comparison pool, and all sessions owned by the target subject's `user_id` are excluded from KNN candidates so prolific test-takers do not fill their own 15-peer neighborhood. Unauthenticated (`user_id IS NULL`) sessions act as individual candidates excluding only the target `session_id`.
    - **Sparse / Scoped Pools**: Supports `scope=global|friends` without padding sparse pools with out-of-scope strangers; fewer than 15 neighbors are returned verbatim.
 
-3. **Decoupled Read API & Static Presentation**:
-   - Served via a dedicated read endpoint (`GET /api/sessions/:id/neighborhood?k=15&scope=global|friends`) loaded asynchronously alongside reports and the personal dashboard, avoiding latency regressions on `GET /api/sessions/:id/report`.
-   - Assessment reports and the personal dashboard render lightweight static Astryx percentile badge cards and a 15-peer neighbor list (with similarity and 4D Euclidean distance) rather than embedding heavy 3D animated Cosmic Compass / Dome SVG stages on user-facing report and dashboard pages.
+3. **Decoupled Read API & Standalone Leaderboard Page**:
+   - Served via a dedicated read endpoint (`GET /api/sessions/:id/neighborhood?k=15&scope=global|friends`) loaded on demand by the standalone `/leaderboard` page, avoiding embedding ranking tables or extra network calls inside every individual assessment report.
+   - `/leaderboard` renders lightweight static Astryx percentile badge cards, the 15-peer neighbor list (with similarity and 4D Euclidean distance), and the multi-dimensional TOPSIS / sub-dimension leaderboards without embedding heavy 3D animated Cosmic Compass / Dome SVG stages. Individual assessment reports only offer a navigation action linking to `/leaderboard?session_id=<id>`.
 
 ## Consequences
 
