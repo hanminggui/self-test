@@ -25,6 +25,7 @@ import type { SubjectPoint } from "../../types/admin";
 import { GameQuickControls } from "../game/GameQuickControls";
 import { ThemeToggle } from "../ThemeToggle";
 import { LanguageToggle } from "../LanguageToggle";
+import { UserAvatar } from "../avatar/UserAvatar";
 
 interface AppLayoutProps {
   currentPath: string;
@@ -39,7 +40,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
   onNavigate,
   children,
 }) => {
-  const { user, logout, openAuthModal, sessionSyncVersion } = useUser();
+  const { user, equippedIdentity, logout, openAuthModal, sessionSyncVersion } = useUser();
   const { locale, setLocale, t } = useLocale();
   const isEn = String(locale).toLowerCase().startsWith("en");
 
@@ -427,17 +428,11 @@ export const AppLayout: React.FC<AppLayoutProps> = ({
                 }`}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
-                  {user.avatar_url ? (
-                    <img
-                      src={user.avatar_url}
-                      alt={user.display_name}
-                      className="w-8 h-8 rounded-xl object-cover border-2 border-stone-900 dark:border-white/20 shadow-[0_1.5px_0_#1c1917] dark:shadow-none shrink-0"
-                    />
-                  ) : (
-                    <div className="w-8 h-8 rounded-xl bg-[#FBBF24] dark:bg-[#CCFF00] border-2 border-stone-900 dark:border-black flex items-center justify-center text-stone-950 dark:text-[#08080C] text-xs font-black shrink-0 shadow-[0_1.5px_0_#1c1917] dark:shadow-none">
-                      {user.display_name?.charAt(0)?.toUpperCase() || "U"}
-                    </div>
-                  )}
+                  <UserAvatar
+                    user={user}
+                    equippedIdentity={equippedIdentity}
+                    preset="sidebar"
+                  />
 
                   {(!isCollapsed || mobileMenuOpen) && (
                     <div className="text-left min-w-0">

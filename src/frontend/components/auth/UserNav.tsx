@@ -2,9 +2,10 @@ import React, { useState, useRef, useEffect } from "react";
 import { User as UserIcon, LogOut, ChevronDown, Compass, Shield, Activity, Settings } from "lucide-react";
 import { useUser } from "../../contexts/UserContext";
 import { useLocale } from "../../contexts/LocaleContext";
+import { UserAvatar } from "../avatar/UserAvatar";
 
 export const UserNav: React.FC = () => {
-  const { user, logout, openAuthModal, hasAnyProvider } = useUser();
+  const { user, equippedIdentity, logout, openAuthModal, hasAnyProvider } = useUser();
   const { t } = useLocale();
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -43,17 +44,11 @@ export const UserNav: React.FC = () => {
               onClick={() => setDropdownOpen(!dropdownOpen)}
               className="flex items-center gap-2 p-1 pr-2.5 rounded-full bg-white hover:bg-stone-50 border border-stone-900/15 dark:bg-white/5 dark:hover:bg-white/10 dark:border-white/10 transition-all text-left shadow-sm cursor-pointer"
             >
-              {user.avatar_url ? (
-                <img
-                  src={user.avatar_url}
-                  alt={user.display_name}
-                  className="w-6 h-6 rounded-full object-cover ring-1 ring-stone-900/15 dark:ring-white/20"
-                />
-              ) : (
-                <div className="w-6 h-6 rounded-full bg-amber-100 dark:bg-indigo-500/30 border border-amber-500/30 dark:border-indigo-400/30 flex items-center justify-center text-amber-900 dark:text-indigo-300 text-xs font-bold">
-                  {user.display_name.charAt(0).toUpperCase()}
-                </div>
-              )}
+              <UserAvatar
+                user={user}
+                equippedIdentity={equippedIdentity}
+                preset="nav"
+              />
 
               <span className="text-xs font-bold text-stone-900 dark:text-slate-200 max-w-[100px] truncate">
                 {user.display_name}

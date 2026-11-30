@@ -28,6 +28,7 @@ export interface CompositeArchetypeAvatarProps {
   title?: string;
   showAnimation?: boolean;
   idPrefix?: string;
+  preserveAspectRatio?: string;
 }
 
 interface ViewportConfig {
@@ -150,6 +151,7 @@ export const CompositeArchetypeAvatar: React.FC<CompositeArchetypeAvatarProps> =
   title,
   showAnimation = true,
   idPrefix,
+  preserveAspectRatio,
 }) => {
   const reactId = useId();
   const { locale } = useLocale();
@@ -291,6 +293,7 @@ export const CompositeArchetypeAvatar: React.FC<CompositeArchetypeAvatarProps> =
       id={scopeId}
       xmlns="http://www.w3.org/2000/svg"
       viewBox={viewBox}
+      preserveAspectRatio={preserveAspectRatio}
       width={sizeAttr}
       height={sizeAttr}
       className={`composite-avatar-engine select-none ${themeClass} ${className}`.trim()}
