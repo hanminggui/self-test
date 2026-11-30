@@ -10,6 +10,7 @@ import { DuelPage } from "./pages/DuelPage";
 import { GuestLandingPage } from "./pages/GuestLandingPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AssetsPage } from "./pages/AssetsPage";
+import { LeaderboardPage } from "./pages/LeaderboardPage";
 import { NoiseBackgroundTestPage } from "./pages/NoiseBackgroundTestPage";
 import { AaabstractPage } from "./pages/AaabstractPage";
 import { DoodleBackgroundPage } from "./pages/DoodleBackgroundPage";
@@ -85,6 +86,8 @@ const AppRouter: React.FC = () => {
     switch (resolved.view) {
       case "history":
         return <ProfileDashboard />;
+      case "leaderboard":
+        return <LeaderboardPage onNavigate={navigate} />;
       case "settings":
         return <SettingsPage />;
       case "assets":

@@ -40,8 +40,6 @@ import { getOctantSectorConfigs } from "./constants/adminConstants";
 import { getArchetypeDefinition } from "../backend/archetype_matrix";
 import { PosterModal } from "./components/share/PosterModal";
 import { ProfileSettings } from "./components/profile/ProfileSettings";
-import { CognitiveNeighborhoodPanel } from "./components/analytics/CognitiveNeighborhoodPanel";
-import { useCognitiveNeighborhood } from "./hooks/useCognitiveNeighborhood";
 import type { SubjectPoint } from "./types/admin";
 
 export const ProfileDashboard: React.FC = () => {
@@ -205,8 +203,6 @@ export const ProfileDashboard: React.FC = () => {
       latestSession: latest,
     };
   }, [sessions, chronologicalSessions, locale]);
-
-  const neighborhood = useCognitiveNeighborhood(summaryStats?.latestSession?.id, locale);
 
   // Open Poster Modal for a specific session
   const handleOpenPoster = async (session: SubjectPoint) => {
@@ -568,19 +564,6 @@ export const ProfileDashboard: React.FC = () => {
                     </div>
                   </div>
                 </div>
-
-                {/* 2.5 Cognitive Neighborhood KNN & Percentile Ranks (GitHub Issue #21) */}
-                {summaryStats?.latestSession?.id && (
-                  <CognitiveNeighborhoodPanel
-                    data={neighborhood.data}
-                    loading={neighborhood.loading}
-                    error={neighborhood.error}
-                    scope={neighborhood.scope}
-                    canUseFriendsScope={Boolean(user)}
-                    onScopeChange={neighborhood.setScope}
-                    onOpenReport={handleViewReport}
-                  />
-                )}
 
                 {/* 3. Interactive Assessment History Timeline (Acceptance Criterion 2) */}
                 <div className="p-6 sm:p-8 rounded-[24px] bg-white dark:bg-[#0E0E16] border-2 border-stone-900 dark:border-white/20 shadow-[0_4px_0_#1c1917] dark:shadow-[4px_4px_0px_#CCFF00] space-y-5">

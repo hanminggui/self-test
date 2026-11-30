@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ThemeProvider } from "../src/frontend/contexts/ThemeContext";
 import { AstryxThemeBridge } from "../src/frontend/components/common/AstryxThemeBridge";
 import { LocaleProvider } from "../src/frontend/contexts/LocaleContext";
+import { UserProvider } from "../src/frontend/contexts/UserContext";
 import { CognitiveNeighborhoodPanel } from "../src/frontend/components/analytics/CognitiveNeighborhoodPanel";
+import { LeaderboardPage } from "../src/frontend/pages/LeaderboardPage";
 import type { CognitiveNeighborhoodResponse } from "../src/backend/models";
 import type { SubjectPoint } from "../src/frontend/types/admin";
 
@@ -58,7 +60,9 @@ function renderWithProviders(node: React.ReactElement): string {
   return renderToStaticMarkup(
     <ThemeProvider>
       <AstryxThemeBridge>
-        <LocaleProvider>{node}</LocaleProvider>
+        <LocaleProvider>
+          <UserProvider>{node}</UserProvider>
+        </LocaleProvider>
       </AstryxThemeBridge>
     </ThemeProvider>
   );
@@ -142,5 +146,13 @@ describe("Cognitive Neighborhood Static Panel", () => {
     expect(sparseHtml).toContain("Insufficient peer sample");
     expect(sparseHtml).toContain('aria-valuenow="0"');
     expect(sparseHtml).not.toContain('aria-valuenow="100"');
+  });
+
+  test("LeaderboardPage renders standalone leaderboard dimensions and navigation without embedding 3D canvases", () => {
+    const html = renderWithProviders(<LeaderboardPage initialSessionId={null} />);
+    expect(html).toContain("Cognitive Leaderboard");
+    expect(html).toContain("TOPSIS");
+    expect(html).toContain("Global Multi-Dimensional Leaderboard");
+    expect(html).not.toContain('viewBox="0 0 880 560"');
   });
 });

@@ -1793,6 +1793,8 @@ app.get("/admin", serveAsset({ path: "./dist/index.html" }));
 app.get("/admin/*", serveAsset({ path: "./dist/index.html" }));
 app.get("/history", serveAsset({ path: "./dist/index.html" }));
 app.get("/history/*", serveAsset({ path: "./dist/index.html" }));
+app.get("/leaderboard", serveAsset({ path: "./dist/index.html" }));
+app.get("/leaderboard/*", serveAsset({ path: "./dist/index.html" }));
 app.get("/settings", serveAsset({ path: "./dist/index.html" }));
 app.get("/settings/*", serveAsset({ path: "./dist/index.html" }));
 app.get("/assets", serveAsset({ path: "./dist/index.html" }));

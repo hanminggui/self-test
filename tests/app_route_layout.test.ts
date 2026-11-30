@@ -50,8 +50,20 @@ describe("App Layout Boundary & Dual-Mode Route Resolution", () => {
       view: "assets",
       inAppLayout: true,
     });
+    expect(resolveRouteView("/leaderboard", true)).toEqual({
+      view: "leaderboard",
+      inAppLayout: true,
+    });
+    expect(resolveRouteView("/leaderboard?session_id=sess_123", true)).toEqual({
+      view: "leaderboard",
+      inAppLayout: true,
+    });
 
     expect(resolveRouteView("/history", false).inAppLayout).toBe(false);
+    expect(resolveRouteView("/leaderboard", false)).toEqual({
+      view: "leaderboard",
+      inAppLayout: false,
+    });
     expect(resolveRouteView("/settings", false).inAppLayout).toBe(false);
     expect(resolveRouteView("/assets", false).inAppLayout).toBe(false);
   });
