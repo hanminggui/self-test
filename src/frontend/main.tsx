@@ -1,3 +1,4 @@
+import "./index.css";
 import React, { useState, useEffect, useCallback } from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
@@ -9,6 +10,7 @@ import { DuelPage } from "./pages/DuelPage";
 import { GuestLandingPage } from "./pages/GuestLandingPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { AssetsPage } from "./pages/AssetsPage";
+import { LeaderboardPage } from "./pages/LeaderboardPage";
 import { NoiseBackgroundTestPage } from "./pages/NoiseBackgroundTestPage";
 import { AaabstractPage } from "./pages/AaabstractPage";
 import { DoodleBackgroundPage } from "./pages/DoodleBackgroundPage";
@@ -20,9 +22,7 @@ import { GameEffectsProvider } from "./contexts/GameEffectsContext";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { resolveRouteView } from "./utils/sessionRoute";
 import { AuthModal } from "./components/auth/AuthModal";
-import { Theme as AstryxTheme } from "@astryxdesign/core/theme";
-import { themes, defaultThemeSlug } from "../astryx-themes";
-import "./index.css";
+import { AstryxThemeBridge } from "./components/common/AstryxThemeBridge";
 
 const rootElement = document.getElementById("root");
 if (!rootElement) throw new Error("Root element not found");
@@ -86,6 +86,8 @@ const AppRouter: React.FC = () => {
     switch (resolved.view) {
       case "history":
         return <ProfileDashboard />;
+      case "leaderboard":
+        return <LeaderboardPage onNavigate={navigate} />;
       case "settings":
         return <SettingsPage />;
       case "assets":
@@ -152,8 +154,8 @@ const AppRouter: React.FC = () => {
 
 const Root: React.FC = () => {
   return (
-    <AstryxTheme theme={themes[defaultThemeSlug]}>
-      <ThemeProvider>
+    <ThemeProvider>
+      <AstryxThemeBridge>
         <LocaleProvider>
           <UserProvider>
             <GameEffectsProvider>
@@ -161,8 +163,8 @@ const Root: React.FC = () => {
             </GameEffectsProvider>
           </UserProvider>
         </LocaleProvider>
-      </ThemeProvider>
-    </AstryxTheme>
+      </AstryxThemeBridge>
+    </ThemeProvider>
   );
 };
 

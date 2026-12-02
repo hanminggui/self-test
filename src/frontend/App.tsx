@@ -27,6 +27,7 @@ import {
   Globe,
   EyeOff,
   Swords,
+  Trophy,
 } from "lucide-react";
 
 import { generateSubjectCodename as generateRandomCodename } from "../backend/codename_generator";
@@ -1892,6 +1893,17 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
                 >
                   <Sparkles className="w-4 h-4 text-stone-950 dark:text-[#08080C]" />
                   <span>{isEn ? "Generate Poster" : "生成专属海报"}</span>
+                </button>
+
+                {/* 独立排行榜与 4D 认知邻域入口 */}
+                <button
+                  type="button"
+                  data-testid="report-open-leaderboard-btn"
+                  onClick={() => navigateTo(`/leaderboard?session_id=${encodeURIComponent(displayReport.session_id)}`)}
+                  className="w-full sm:w-auto min-h-[44px] px-6 py-3.5 rounded-2xl bg-white dark:bg-[#12121C] hover:bg-stone-50 dark:hover:bg-white/10 text-stone-900 dark:text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 cursor-pointer transition-all border-2 border-stone-900 dark:border-white/20 shadow-[0_3px_0_#1c1917] dark:shadow-none active:translate-y-1 active:shadow-none"
+                >
+                  <Trophy className="w-4 h-4 text-amber-600 dark:text-[#CCFF00]" />
+                  <span>{isEn ? "Leaderboard & Peers" : "认知排行榜"}</span>
                 </button>
 
                 {/* 优先调起移动端系统原生 Web Share API / 剪贴板分享 */}

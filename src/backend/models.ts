@@ -311,6 +311,7 @@ export interface SubjectDataPoint {
   nickname?: string;
   similarity?: number;
   similarity_percentage?: number;
+  peer_distance?: number;
   is_friend?: boolean;
   is_self?: boolean;
 
@@ -368,4 +369,30 @@ export interface CohortScatterResponse {
     variance_y?: number;
   };
   subjects: SubjectDataPoint[];
+}
+
+export type PercentileMetricKey = "accuracy" | "d_prime" | "m_ratio" | "calibration_bias";
+
+export interface MetricPercentileRank {
+  metric: PercentileMetricKey;
+  value: number;
+  percentile: number;
+  top_percent: number;
+  sample_size: number;
+  insufficient_sample: boolean;
+}
+
+export interface CognitiveNeighborhoodResponse {
+  session_id: string;
+  scope: "global" | "friends";
+  k: number;
+  population_size: number;
+  target: SubjectDataPoint;
+  percentiles: {
+    accuracy: MetricPercentileRank;
+    d_prime: MetricPercentileRank;
+    m_ratio: MetricPercentileRank;
+    calibration_bias: MetricPercentileRank;
+  };
+  neighbors: SubjectDataPoint[];
 }

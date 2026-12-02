@@ -1,13 +1,25 @@
 import { describe, expect, it } from "bun:test";
-import app, { sessionManager, ADMIN_PASSWORD } from "../src/backend/server";
+import app, { sessionManager, userManager, ADMIN_PASSWORD } from "../src/backend/server";
+import { createAuthToken } from "../src/backend/auth/jwt";
 
 describe("Seam 4: Hono API Middleware & Dynamic Trial/Hint/Report Endpoints", () => {
   it("POST /api/sessions/start 支持 ?lang=en-US 并返回英文题干，且可随时无损中途切换为中文", async () => {
+    const user = await userManager.upsertUser({
+      email: "i18n_agent_test@example.com",
+      display_name: "I18N Test Owner",
+      primary_provider: "github",
+      provider_id: "gh_i18n_test",
+    });
+    const token = await createAuthToken(user);
+
     // 1. 启动会话并指定英文
     const startRes = await app.fetch(
       new Request("http://localhost/api/sessions/start?lang=en-US", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
         body: JSON.stringify({
           subject_type: "LLM_AGENT",
           total_trials: 10,

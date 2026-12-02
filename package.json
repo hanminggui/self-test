@@ -16,7 +16,8 @@
     "provider:config": "bun run src/cli/wizard.ts",
     "eval": "bun run src/cli/eval.ts",
     "eval:debug": "bun run src/cli/eval.ts --debug",
-    "eval:mock": "bun run src/cli/eval.ts --mock"
+    "eval:mock": "bun run src/cli/eval.ts --mock",
+    "agent-eval": "bun run src/cli/agent_eval.ts"
   },
   "devDependencies": {
     "@astryxdesign/cli": "^0.7.16",

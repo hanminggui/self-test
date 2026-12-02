@@ -13,6 +13,7 @@ import {
   ArrowRight,
   Home,
   Check,
+  Trophy,
 } from "lucide-react";
 import { useUser } from "../../contexts/UserContext";
 import { useLocale } from "../../contexts/LocaleContext";
@@ -165,6 +166,15 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
             >
               <Compass className="w-4 h-4 text-emerald-600 dark:text-[#CCFF00] shrink-0" />
               <span className="truncate">{isEn ? "Assessment" : "认知评测"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleNav("/leaderboard")}
+              className="flex items-center gap-2 p-3 rounded-xl bg-white dark:bg-[#12121C] hover:bg-amber-100/50 dark:hover:bg-white/10 border-2 border-stone-900 dark:border-white/20 text-xs font-black text-stone-900 dark:text-white shadow-[0_2px_0_#1c1917] dark:shadow-none text-left cursor-pointer"
+            >
+              <Trophy className="w-4 h-4 text-amber-600 dark:text-[#CCFF00] shrink-0" />
+              <span className="truncate">{isEn ? "Leaderboard" : "认知排行榜"}</span>
             </button>
 
             {user && (
