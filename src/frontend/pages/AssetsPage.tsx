@@ -1,13 +1,13 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useMemo } from "react";
 import {
   Crown,
   Sparkles,
   Lock,
   ArrowRight,
   Compass,
-  Zap,
   TrendingUp,
   CheckCircle2,
+  Check,
   RefreshCw,
   Eye,
   Shield,
@@ -18,7 +18,10 @@ import { useLocale } from "../contexts/LocaleContext";
 import { getMythicArchetype } from "../components/share/mythicArchetypes";
 import { getArcaneArchetype } from "../components/share/arcaneArchetypes";
 import { getArchetypeDefinition } from "../../backend/archetype_matrix";
+import type { CognitiveIdentityRecord } from "../../backend/models";
+import type { SupportedLocale } from "../../i18n";
 import { BottomSheet } from "../components/common/BottomSheet";
+import { CompositeArchetypeAvatar } from "../components/avatar/CompositeArchetypeAvatar";
 
 export interface VipTheme {
   vipRank: string;
@@ -168,7 +171,7 @@ export const VIP_THEMES: Record<string, VipTheme> = {
   },
 };
 
-interface CognitiveAssetItem {
+export interface CognitiveAssetItem {
   quadrant_code: string;
   archetype: string;
   role_title: string;
@@ -185,22 +188,233 @@ interface CognitiveAssetItem {
   latest_unlocked_at: string | null;
 }
 
+export const DEFAULT_QUADRANTS = [
+  "Q1-CAL",
+  "Q2-EVO",
+  "Q3-SEN",
+  "Q4-PIO",
+  "Q5-RET",
+  "Q6-GAM",
+  "Q7-ARB",
+  "Q8-DRI",
+] as const;
+
+export function buildDefaultAssets(loc: SupportedLocale): CognitiveAssetItem[] {
+  return DEFAULT_QUADRANTS.map((code) => {
+    const def = getArchetypeDefinition(code, loc);
+    return {
+      quadrant_code: def.quadrant_code,
+      archetype: def.archetype,
+      role_title: def.role_title,
+      english_title: def.english_title,
+      praise_tagline: def.praise_tagline,
+      strength_tags: def.strength_tags,
+      empowering_feedback: def.empowering_feedback,
+      skills: def.skills,
+      unlocked: false,
+      count: 0,
+      best_d_prime: null,
+      best_m_ratio: null,
+      latest_session_id: null,
+      latest_unlocked_at: null,
+    };
+  });
+}
+
+export function findRepresentativeIdentity(
+  asset: CognitiveAssetItem,
+  identities: CognitiveIdentityRecord[]
+): CognitiveIdentityRecord | null {
+  if (!asset.unlocked) return null;
+  if (asset.latest_session_id) {
+    const exactMatch = identities.find((id) => id.session_id === asset.latest_session_id);
+    if (exactMatch) return exactMatch;
+  }
+  return identities.find((id) => id.quadrant_code === asset.quadrant_code) || null;
+}
+
+export interface ArchetypeDetailContentProps {
+  asset: CognitiveAssetItem;
+  representativeIdentity?: CognitiveIdentityRecord | null;
+}
+
+export const ArchetypeDetailContent: React.FC<ArchetypeDetailContentProps> = ({
+  asset,
+  representativeIdentity = null,
+}) => {
+  const { t, formatMessage } = useLocale();
+  const userArchetypeLevel = asset.unlocked
+    ? Math.min(3, Math.max(1, asset.count >= 3 ? 3 : asset.count >= 2 ? 2 : 1))
+    : 0;
+
+  const levelBadgeLabel =
+    userArchetypeLevel === 3
+      ? t.assets.levelMaster
+      : userArchetypeLevel === 2
+        ? t.assets.levelAdept
+        : t.assets.levelNovice;
+
+  return (
+    <div className="space-y-6 py-3">
+      {/* Full Portrait Stage in Drawer */}
+      <div className="w-full flex justify-center py-1">
+        <div className="w-full max-w-[280px] aspect-square rounded-3xl overflow-hidden border-2 border-stone-900 dark:border-[#CCFF00] shadow-[0_4px_0_#1c1917] dark:shadow-none bg-[#FFFDF8] dark:bg-[#08080C] p-2 flex items-center justify-center">
+          <CompositeArchetypeAvatar
+            quadrantCode={asset.quadrant_code}
+            traits={asset.unlocked ? representativeIdentity?.traits ?? undefined : undefined}
+            metrics={
+              asset.unlocked && !representativeIdentity
+                ? {
+                    d_prime: asset.best_d_prime,
+                    m_ratio: asset.best_m_ratio,
+                  }
+                : undefined
+            }
+            variant="portrait"
+            locked={!asset.unlocked}
+            showAnimation={asset.unlocked}
+            className="w-full h-full"
+          />
+        </div>
+      </div>
+
+      {/* Unlock Status Card */}
+      <div className="p-4 rounded-2xl bg-white dark:bg-[#0E0E16] border-2 border-stone-900 dark:border-white/20 shadow-[0_3px_0_#1c1917] dark:shadow-[3px_3px_0px_#CCFF00] flex items-center justify-between text-xs font-black">
+        <span className="text-stone-700 dark:text-slate-300">
+          {t.assets.archetypeStatusLabel}
+        </span>
+        {asset.unlocked ? (
+          <div className="inline-flex items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-[#CCFF00]">
+              <CheckCircle2 className="w-4 h-4" />
+              <span>{formatMessage(t.assets.collectedTimes, { count: asset.count })}</span>
+            </span>
+            <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-[#CCFF00]/20 text-emerald-950 dark:text-[#CCFF00] border border-emerald-500/30">
+              {levelBadgeLabel}
+            </span>
+          </div>
+        ) : (
+          <span className="inline-flex items-center gap-1 text-stone-500 dark:text-slate-400">
+            <Lock className="w-4 h-4" />
+            <span>{t.assets.unclaimedStatus}</span>
+          </span>
+        )}
+      </div>
+
+      {/* Empowering Feedback */}
+      <div className="space-y-2">
+        <div className="text-xs font-black text-stone-900 dark:text-white flex items-center gap-1.5">
+          <Shield className="w-4 h-4 text-amber-500 dark:text-[#CCFF00]" />
+          <span>{t.assets.empoweringTitle}</span>
+        </div>
+        <p className="text-xs text-stone-700 dark:text-slate-300 leading-relaxed font-medium p-3.5 rounded-2xl bg-stone-50 dark:bg-[#12121C] border border-stone-900/15 dark:border-white/10">
+          {asset.empowering_feedback}
+        </p>
+      </div>
+
+      {/* Strength Tags */}
+      <div className="space-y-2">
+        <div className="text-xs font-black text-stone-900 dark:text-white">
+          {t.assets.strengthsTitle}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {asset.strength_tags.map((tag, idx) => (
+            <span
+              key={idx}
+              className="text-xs px-3 py-1 rounded-xl bg-white dark:bg-[#12121C] border-2 border-stone-900 dark:border-white/20 text-stone-950 dark:text-white font-bold shadow-[0_2px_0_#1c1917] dark:shadow-none"
+            >
+              #{tag}
+            </span>
+          ))}
+        </div>
+      </div>
+
+      {/* Complete Skills List (Tiered unlock based on archetype level) */}
+      {asset.skills && asset.skills.length > 0 && (
+        <div className="space-y-3 pt-1">
+          <div className="flex items-center justify-between text-xs font-black text-stone-900 dark:text-white">
+            <div className="flex items-center gap-1.5">
+              <Layers className="w-4 h-4 text-purple-600 dark:text-[#CCFF00]" />
+              <span>{t.assets.skillsTitle}</span>
+            </div>
+            {asset.unlocked && (
+              <span className="text-[10px] text-stone-500 dark:text-slate-400 font-bold">
+                {formatMessage(t.assets.currentTierLabel, { level: userArchetypeLevel })}
+              </span>
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {asset.skills.map((sk, idx) => {
+              const reqLevel = idx === 0 ? 1 : idx === 1 ? 2 : 3;
+              const isLit = userArchetypeLevel >= reqLevel;
+              return (
+                <div
+                  key={idx}
+                  className={`p-3.5 rounded-2xl border-2 transition-all space-y-1.5 ${
+                    isLit
+                      ? "bg-white dark:bg-[#0E0E16] border-stone-900 dark:border-white/30 shadow-[0_2px_0_#1c1917] dark:shadow-[2px_2px_0px_#CCFF00]"
+                      : "bg-stone-100/70 dark:bg-white/5 border-dashed border-stone-300 dark:border-white/10 opacity-60"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-black text-xs text-stone-950 dark:text-white min-w-0">
+                      <span className={`text-base ${isLit ? "" : "grayscale opacity-50"}`}>{sk.icon}</span>
+                      <span className={`truncate ${isLit ? "text-stone-950 dark:text-white" : "text-stone-500 dark:text-slate-300"}`}>{sk.name}</span>
+                      <span className="text-[10px] text-amber-800 dark:text-[#CCFF00] font-black shrink-0">
+                        ({sk.type})
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isLit ? (
+                        <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#D1FAE5] dark:bg-[#CCFF00]/15 text-emerald-900 dark:text-[#CCFF00] border border-emerald-500/40 dark:border-[#CCFF00]/40 flex items-center gap-1">
+                          <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-[#CCFF00]" />
+                          <span>{formatMessage(t.assets.skillLitBadge, { level: reqLevel })}</span>
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-200 dark:bg-white/10 text-stone-600 dark:text-slate-300 border border-stone-300 dark:border-white/20 flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          <span>{formatMessage(t.assets.skillLockedBadge, { level: reqLevel })}</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <p className={`text-[11px] leading-relaxed font-medium pl-6 ${isLit ? "text-stone-700 dark:text-slate-200" : "text-stone-500 dark:text-slate-400"}`}>
+                    {sk.desc}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 interface AssetsPageProps {
   onNavigate?: (path: string) => void;
 }
 
 export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
-  const { user, loading: userLoading, openAuthModal, sessionSyncVersion } = useUser();
-  const { locale } = useLocale();
-  const isEn = String(locale).toLowerCase().startsWith("en");
+  const { user, equippedIdentity, loading: userLoading, openAuthModal, sessionSyncVersion } = useUser();
+  const { locale, t, formatMessage } = useLocale();
+  const isEn = locale === "en-US";
 
-  const [assets, setAssets] = useState<CognitiveAssetItem[]>([]);
+  const [assets, setAssets] = useState<CognitiveAssetItem[]>(() =>
+    user ? [] : buildDefaultAssets(locale)
+  );
+  const [identities, setIdentities] = useState<CognitiveIdentityRecord[]>([]);
   const [unlockedCount, setUnlockedCount] = useState(0);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState<boolean>(() => Boolean(user));
   const [filterTab, setFilterTab] = useState<"ALL" | "UNLOCKED" | "LOCKED">("ALL");
-  const [selectedAsset, setSelectedAsset] = useState<CognitiveAssetItem | null>(null);
+  const [selectedQuadrantCode, setSelectedQuadrantCode] = useState<string | null>(null);
 
-  const sortedAssets = React.useMemo(() => {
+  const selectedAsset = useMemo(() => {
+    if (!selectedQuadrantCode) return null;
+    return assets.find((item) => item.quadrant_code === selectedQuadrantCode) || null;
+  }, [assets, selectedQuadrantCode]);
+
+  const sortedAssets = useMemo(() => {
     const list = assets.filter((item) => {
       if (filterTab === "UNLOCKED") return item.unlocked;
       if (filterTab === "LOCKED") return !item.unlocked;
@@ -223,33 +437,10 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
     }
   };
 
-  const DEFAULT_QUADRANTS = ["Q1-CAL", "Q2-EVO", "Q3-SEN", "Q4-PIO", "Q5-RET", "Q6-GAM", "Q7-ARB", "Q8-DRI"];
-
-  const getDefaultAssets = useCallback((loc: any): CognitiveAssetItem[] => {
-    return DEFAULT_QUADRANTS.map((code) => {
-      const def = getArchetypeDefinition(code, loc);
-      return {
-        quadrant_code: def.quadrant_code,
-        archetype: def.archetype,
-        role_title: def.role_title,
-        english_title: def.english_title,
-        praise_tagline: def.praise_tagline,
-        strength_tags: def.strength_tags,
-        empowering_feedback: def.empowering_feedback,
-        skills: def.skills,
-        unlocked: false,
-        count: 0,
-        best_d_prime: null,
-        best_m_ratio: null,
-        latest_session_id: null,
-        latest_unlocked_at: null,
-      };
-    });
-  }, []);
-
   const fetchAssets = useCallback(async () => {
     if (!user) {
-      setAssets(getDefaultAssets(locale));
+      setAssets(buildDefaultAssets(locale));
+      setIdentities([]);
       setUnlockedCount(0);
       setLoading(false);
       return;
@@ -261,23 +452,31 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
       });
       if (res.ok) {
         const data = await res.json();
-        setAssets(data.assets || getDefaultAssets(locale));
+        setAssets(Array.isArray(data.assets) ? data.assets : buildDefaultAssets(locale));
+        setIdentities(Array.isArray(data.identities) ? data.identities : []);
         setUnlockedCount(data.unlocked_count || 0);
       } else {
-        setAssets(getDefaultAssets(locale));
+        setAssets(buildDefaultAssets(locale));
+        setIdentities([]);
         setUnlockedCount(0);
       }
     } catch {
-      setAssets(getDefaultAssets(locale));
+      setAssets(buildDefaultAssets(locale));
+      setIdentities([]);
       setUnlockedCount(0);
     } finally {
       setLoading(false);
     }
-  }, [user, locale, getDefaultAssets]);
+  }, [user, locale]);
 
   useEffect(() => {
     fetchAssets();
   }, [fetchAssets, sessionSyncVersion]);
+
+  const selectedRepIdentity = useMemo(
+    () => (selectedAsset ? findRepresentativeIdentity(selectedAsset, identities) : null),
+    [selectedAsset, identities]
+  );
 
   return (
     <div className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-8 space-y-8 min-h-dvh pb-[env(safe-area-inset-bottom)]">
@@ -290,12 +489,10 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
             </div>
             <div>
               <div className="text-xs sm:text-sm font-black text-stone-900 dark:text-white">
-                {isEn ? "Guest Exploration Mode" : "游客图鉴探索模式"}
+                {t.assets.guestModeTitle}
               </div>
               <p className="text-[11px] text-stone-600 dark:text-slate-400 font-medium">
-                {isEn
-                  ? "Browse all 8 cognitive archetypes and skills. Sign in or complete an assessment to unlock!"
-                  : "点击卡片可查看流派专属认知特技与心智阐释。登录或完成评测即可永久点亮收录！"}
+                {t.assets.guestModeDesc}
               </p>
             </div>
           </div>
@@ -304,11 +501,12 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
             onClick={openAuthModal}
             className="min-h-[44px] px-5 py-2 rounded-xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#CCFF00] dark:text-[#08080C] text-stone-950 font-black text-xs border-2 border-stone-900 dark:border-black shadow-[0_2px_0_#1c1917] dark:shadow-none cursor-pointer shrink-0 active:translate-y-0.5"
           >
-            {isEn ? "Sign In" : "立即登录"}
+            {t.assets.signInBtn}
           </button>
         </div>
       )}
-      {/* Filter Tabs Bar (全部 / 已解锁 / 待探索) & Actions */}
+
+      {/* Filter Tabs Bar & Actions */}
       <div className="flex items-center justify-between gap-3 flex-wrap border-b-2 border-stone-900/10 dark:border-white/10 pb-5">
         <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-[#FFFBEB] dark:bg-[#12121C] border-2 border-stone-900 dark:border-white/20 shadow-[0_2px_0_#1c1917] dark:shadow-none overflow-x-auto max-w-full">
           <button
@@ -320,7 +518,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                 : "text-stone-700 dark:text-slate-300 hover:text-stone-950 dark:hover:text-white"
             }`}
           >
-            {isEn ? "All" : "全部图鉴"} ({assets.length || 8})
+            {t.assets.tabAll} ({assets.length || 8})
           </button>
           <button
             type="button"
@@ -332,7 +530,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
             }`}
           >
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400" />
-            <span>{isEn ? "Unlocked" : "已点亮"} ({unlockedCount})</span>
+            <span>{t.assets.tabUnlocked} ({unlockedCount})</span>
           </button>
           <button
             type="button"
@@ -344,7 +542,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
             }`}
           >
             <Lock className="w-3.5 h-3.5 text-stone-600 dark:text-slate-400" />
-            <span>{isEn ? "Locked" : "待探索"} ({(assets.length || 8) - unlockedCount})</span>
+            <span>{t.assets.tabLocked} ({(assets.length || 8) - unlockedCount})</span>
           </button>
         </div>
 
@@ -362,7 +560,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
             onClick={fetchAssets}
             disabled={loading}
             className="min-h-[44px] min-w-[44px] p-2.5 rounded-xl bg-white dark:bg-[#12121C] hover:bg-amber-50 dark:hover:bg-white/10 border-2 border-stone-900 dark:border-white/20 text-stone-950 dark:text-white shadow-[0_2px_0_#1c1917] dark:shadow-none transition-all cursor-pointer active:translate-y-0.5 flex items-center justify-center disabled:opacity-60"
-            title={isEn ? "Refresh" : "刷新资产"}
+            title={t.assets.refreshTooltip}
           >
             <RefreshCw className={`w-4 h-4 ${loading ? "animate-spin text-amber-500 dark:text-[#CCFF00]" : ""}`} />
           </button>
@@ -373,7 +571,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
       {loading && assets.length > 0 && (
         <div className="flex items-center justify-center gap-2 py-2 px-4 rounded-xl bg-amber-50 dark:bg-white/5 border border-amber-300 dark:border-[#CCFF00]/30 text-xs font-bold text-stone-800 dark:text-[#CCFF00] animate-pulse">
           <RefreshCw className="w-3.5 h-3.5 animate-spin text-amber-600 dark:text-[#CCFF00]" />
-          <span>正在同步认知资产图鉴与专属特技库...</span>
+          <span>{t.assets.syncingBanner}</span>
         </div>
       )}
 
@@ -381,7 +579,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
         <div className="p-16 text-center flex flex-col items-center justify-center space-y-3">
           <Compass className="w-10 h-10 text-stone-950 dark:text-[#CCFF00] animate-spin" />
           <p className="text-xs text-stone-700 dark:text-slate-400 font-bold">
-            {isEn ? "Synchronizing cognitive assets..." : "正在同步认知资产图鉴..."}
+            {t.assets.syncingInit}
           </p>
         </div>
       ) : (
@@ -394,18 +592,22 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
               ? arcane.orderTitle
               : `${mythic.mythicTotem} · ${mythic.totemTitle}`;
             const vip = VIP_THEMES[item.quadrant_code] || VIP_THEMES["Q1-CAL"];
+            const repIdentity = findRepresentativeIdentity(item, identities);
+            const isCardEquipped = Boolean(
+              item.unlocked && equippedIdentity && equippedIdentity.quadrant_code === item.quadrant_code
+            );
 
             return (
               <div
                 key={item.quadrant_code}
                 data-testid="archetype-card"
-                onClick={() => setSelectedAsset(item)}
+                onClick={() => setSelectedQuadrantCode(item.quadrant_code)}
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
-                    setSelectedAsset(item);
+                    setSelectedQuadrantCode(item.quadrant_code);
                   }
                 }}
                 className={`rounded-[26px] p-5 border-[2.5px] transition-all duration-200 flex flex-col justify-between h-full min-h-[380px] relative overflow-hidden cursor-pointer select-none active:scale-[0.98] ${
@@ -438,15 +640,24 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">
+                      {isCardEquipped && (
+                        <span
+                          data-testid="archetype-card-equipped-badge"
+                          className="inline-flex items-center gap-1 text-[10px] font-black text-stone-950 dark:text-[#08080C] bg-[#FBBF24] dark:bg-[#CCFF00] border-2 border-stone-900 dark:border-black px-2 py-0.5 rounded-full"
+                        >
+                          <Check className="w-3 h-3" />
+                          <span>{t.assets.equippedBadge}</span>
+                        </span>
+                      )}
                       {item.unlocked ? (
                         <span className="inline-flex items-center gap-1 text-[11px] font-black text-emerald-950 dark:text-[#08080C] bg-[#D1FAE5] dark:bg-[#CCFF00] border-2 border-stone-900 dark:border-black px-2 py-0.5 rounded-full shadow-[0_1.5px_0_#1c1917] dark:shadow-none">
                           <CheckCircle2 className="w-3 h-3 text-emerald-700 dark:text-[#08080C]" />
-                          <span>{isEn ? `×${item.count}` : `已收录 ×${item.count}`}</span>
+                          <span>{formatMessage(t.assets.collectedCountBadge, { count: item.count })}</span>
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 text-[11px] text-stone-700 dark:text-slate-200 bg-stone-100 dark:bg-white/10 border border-stone-300 dark:border-white/20 px-2 py-0.5 rounded-full font-bold">
                           <Lock className="w-3 h-3 text-stone-600 dark:text-slate-300" />
-                          <span>{isEn ? "Locked" : "待探索"}</span>
+                          <span>{t.assets.lockedBadge}</span>
                         </span>
                       )}
                       <span className="w-6 h-6 rounded-lg bg-stone-100 dark:bg-white/10 flex items-center justify-center text-stone-700 dark:text-white">
@@ -471,6 +682,34 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                     </div>
                   </div>
 
+                  {/* Avatar Visual Preview (Locked = dashed silhouette, Unlocked = trait vector totem) */}
+                  <div className="w-full flex items-center justify-center py-1">
+                    <div
+                      className={`w-20 h-20 rounded-2xl overflow-hidden border-2 flex items-center justify-center ${
+                        item.unlocked
+                          ? "border-stone-900 dark:border-white/20 bg-white dark:bg-[#08080C] shadow-sm"
+                          : "border-dashed border-stone-400/70 dark:border-white/20 bg-stone-50/70 dark:bg-[#08080C]/60"
+                      }`}
+                    >
+                      <CompositeArchetypeAvatar
+                        quadrantCode={item.quadrant_code}
+                        traits={item.unlocked ? repIdentity?.traits ?? undefined : undefined}
+                        metrics={
+                          item.unlocked && !repIdentity
+                            ? {
+                                d_prime: item.best_d_prime,
+                                m_ratio: item.best_m_ratio,
+                              }
+                            : undefined
+                        }
+                        variant="avatar"
+                        locked={!item.unlocked}
+                        showAnimation={false}
+                        className="w-full h-full"
+                      />
+                    </div>
+                  </div>
+
                   {/* Strength Tags */}
                   <div className="flex flex-wrap gap-1.5 pt-0.5">
                     {item.strength_tags.slice(0, 3).map((tag, idx) => (
@@ -487,7 +726,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                     ))}
                   </div>
 
-                  {/* Skills Preview (Feedback 4 & 5: 暗色模式高对比度可见度强化，无惧流光干扰) */}
+                  {/* Skills Preview */}
                   {item.skills && item.skills.length > 0 && (
                     <div className="pt-2 border-t-2 border-stone-900/15 dark:border-white/20 space-y-2">
                       {item.skills.slice(0, 2).map((sk, idx) => (
@@ -509,7 +748,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                       ))}
                       {item.skills.length > 2 && (
                         <div className="text-[10px] text-amber-800 dark:text-[#CCFF00] font-black text-center pt-1 hover:underline">
-                          + 点击展开全部 {item.skills.length} 项技能
+                          {formatMessage(t.assets.moreSkillsHint, { count: item.skills.length })}
                         </div>
                       )}
                     </div>
@@ -528,7 +767,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                       className="w-full min-h-[44px] py-2.5 px-3 rounded-2xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#CCFF00] dark:text-[#08080C] text-stone-950 font-black text-xs border-2 border-stone-900 dark:border-black shadow-[0_3px_0_#1c1917] dark:shadow-[2px_2px_0px_#FFFFFF] active:translate-y-1 active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Sparkles className="w-3.5 h-3.5 text-stone-950 dark:text-[#08080C]" />
-                      <span>{isEn ? "Inspect Report" : "查看代表报告"}</span>
+                      <span>{t.assets.inspectReportBtn}</span>
                       <ArrowRight className="w-3.5 h-3.5" />
                     </button>
                   ) : (
@@ -541,7 +780,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                       className="w-full min-h-[44px] py-2.5 px-3 rounded-2xl bg-[#FFFDF8] hover:bg-amber-100 dark:bg-[#12121C] dark:hover:bg-white/10 border-2 border-stone-900 dark:border-white/20 text-stone-950 dark:text-white font-bold text-xs shadow-[0_2px_0_#1c1917] dark:shadow-none active:translate-y-0.5 active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-1.5"
                     >
                       <Compass className="w-3.5 h-3.5" />
-                      <span>{isEn ? "Start Test to Unlock" : "参与评测以解锁"}</span>
+                      <span>{t.assets.startTestBtn}</span>
                     </button>
                   )}
                 </div>
@@ -554,7 +793,7 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
       {/* Touch-friendly BottomSheet Detail Drawer */}
       <BottomSheet
         isOpen={Boolean(selectedAsset)}
-        onClose={() => setSelectedAsset(null)}
+        onClose={() => setSelectedQuadrantCode(null)}
         title={
           selectedAsset ? (
             <div className="flex items-center gap-2.5 min-w-0">
@@ -585,158 +824,45 @@ export const AssetsPage: React.FC<AssetsPageProps> = ({ onNavigate }) => {
                   type="button"
                   onClick={() => {
                     const sid = selectedAsset.latest_session_id;
-                    setSelectedAsset(null);
+                    setSelectedQuadrantCode(null);
                     navigate(`/report/${sid}`);
                   }}
                   className="flex-1 min-h-[44px] py-3 px-4 rounded-2xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#CCFF00] dark:text-[#08080C] text-stone-950 font-black text-xs sm:text-sm border-2 border-stone-900 dark:border-black shadow-[0_3px_0_#1c1917] dark:shadow-[2px_2px_0px_#FFFFFF] active:translate-y-0.5 active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   <Sparkles className="w-4 h-4 text-stone-950 dark:text-[#08080C]" />
-                  <span>{isEn ? "View Representative Report" : "查看代表报告"}</span>
+                  <span>{t.assets.viewRepReportBtn}</span>
                   <ArrowRight className="w-4 h-4" />
                 </button>
               ) : (
                 <button
                   type="button"
                   onClick={() => {
-                    setSelectedAsset(null);
+                    setSelectedQuadrantCode(null);
                     navigate("/test");
                   }}
                   className="flex-1 min-h-[44px] py-3 px-4 rounded-2xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#CCFF00] dark:text-[#08080C] text-stone-950 font-black text-xs sm:text-sm border-2 border-stone-900 dark:border-black shadow-[0_3px_0_#1c1917] dark:shadow-[2px_2px_0px_#FFFFFF] active:translate-y-0.5 active:shadow-none transition-all cursor-pointer flex items-center justify-center gap-2"
                 >
                   <Compass className="w-4 h-4 text-stone-950 dark:text-[#08080C]" />
-                  <span>{isEn ? "Start Assessment to Unlock" : "立即参与评测点亮"}</span>
+                  <span>{t.assets.startToUnlockBtn}</span>
                 </button>
               )}
               <button
                 type="button"
-                onClick={() => setSelectedAsset(null)}
+                onClick={() => setSelectedQuadrantCode(null)}
                 className="min-h-[44px] px-4 py-3 rounded-2xl bg-white dark:bg-[#12121C] border-2 border-stone-900 dark:border-white/20 text-xs sm:text-sm font-bold text-stone-800 dark:text-white shadow-[0_2px_0_#1c1917] dark:shadow-none cursor-pointer"
               >
-                {isEn ? "Close" : "关闭"}
+                {t.assets.closeBtn}
               </button>
             </div>
           )
         }
       >
-        {selectedAsset && (() => {
-          const userArchetypeLevel = selectedAsset.unlocked
-            ? Math.min(3, Math.max(1, selectedAsset.count >= 3 ? 3 : selectedAsset.count >= 2 ? 2 : 1))
-            : 0;
-
-          return (
-            <div className="space-y-6 py-3">
-              {/* Unlock Status Card */}
-              <div className="p-4 rounded-2xl bg-white dark:bg-[#0E0E16] border-2 border-stone-900 dark:border-white/20 shadow-[0_3px_0_#1c1917] dark:shadow-[3px_3px_0px_#CCFF00] flex items-center justify-between text-xs font-black">
-                <span className="text-stone-700 dark:text-slate-300">
-                  {isEn ? "Archetype Status" : "流派图鉴状态"}
-                </span>
-                {selectedAsset.unlocked ? (
-                  <div className="inline-flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-[#CCFF00]">
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{isEn ? `Collected ${selectedAsset.count} times` : `已收录 ${selectedAsset.count} 次`}</span>
-                    </span>
-                    <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-[#CCFF00]/20 text-emerald-950 dark:text-[#CCFF00] border border-emerald-500/30">
-                      {userArchetypeLevel === 3 ? (isEn ? "Lv.3 Master" : "3级 · 巅峰") : userArchetypeLevel === 2 ? (isEn ? "Lv.2 Adept" : "2级 · 进阶") : (isEn ? "Lv.1 Novice" : "1级 · 初阶")}
-                    </span>
-                  </div>
-                ) : (
-                  <span className="inline-flex items-center gap-1 text-stone-500 dark:text-slate-400">
-                    <Lock className="w-4 h-4" />
-                    <span>{isEn ? "Unclaimed (Lv.0)" : "待探索点亮 (未解锁)"}</span>
-                  </span>
-                )}
-              </div>
-
-              {/* Empowering Feedback */}
-              <div className="space-y-2">
-                <div className="text-xs font-black text-stone-900 dark:text-white flex items-center gap-1.5">
-                  <Shield className="w-4 h-4 text-amber-500 dark:text-[#CCFF00]" />
-                  <span>{isEn ? "Empowering Feedback" : "心智流派深度赋能"}</span>
-                </div>
-                <p className="text-xs text-stone-700 dark:text-slate-300 leading-relaxed font-medium p-3.5 rounded-2xl bg-stone-50 dark:bg-[#12121C] border border-stone-900/15 dark:border-white/10">
-                  {selectedAsset.empowering_feedback}
-                </p>
-              </div>
-
-              {/* Strength Tags */}
-              <div className="space-y-2">
-                <div className="text-xs font-black text-stone-900 dark:text-white">
-                  {isEn ? "Core Strengths" : "核心优势特质"}
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  {selectedAsset.strength_tags.map((tag, idx) => (
-                    <span
-                      key={idx}
-                      className="text-xs px-3 py-1 rounded-xl bg-white dark:bg-[#12121C] border-2 border-stone-900 dark:border-white/20 text-stone-950 dark:text-white font-bold shadow-[0_2px_0_#1c1917] dark:shadow-none"
-                    >
-                      #{tag}
-                    </span>
-                  ))}
-                </div>
-              </div>
-
-              {/* Complete Skills List (Tiered unlock based on archetype level) */}
-              {selectedAsset.skills && selectedAsset.skills.length > 0 && (
-                <div className="space-y-3 pt-1">
-                  <div className="flex items-center justify-between text-xs font-black text-stone-900 dark:text-white">
-                    <div className="flex items-center gap-1.5">
-                      <Layers className="w-4 h-4 text-purple-600 dark:text-[#CCFF00]" />
-                      <span>{isEn ? "Archetype Skills" : "流派专属认知特技"}</span>
-                    </div>
-                    {selectedAsset.unlocked && (
-                      <span className="text-[10px] text-stone-500 dark:text-slate-400 font-bold">
-                        {isEn ? `Current Tier: Lv.${userArchetypeLevel}` : `当前画像最高能级：${userArchetypeLevel} 级`}
-                      </span>
-                    )}
-                  </div>
-                  <div className="space-y-2.5">
-                    {selectedAsset.skills.map((sk, idx) => {
-                      const reqLevel = idx === 0 ? 1 : idx === 1 ? 2 : 3;
-                      const isLit = userArchetypeLevel >= reqLevel;
-                      return (
-                        <div
-                          key={idx}
-                          className={`p-3.5 rounded-2xl border-2 transition-all space-y-1.5 ${
-                            isLit
-                              ? "bg-white dark:bg-[#0E0E16] border-stone-900 dark:border-white/30 shadow-[0_2px_0_#1c1917] dark:shadow-[2px_2px_0px_#CCFF00]"
-                              : "bg-stone-100/70 dark:bg-white/5 border-dashed border-stone-300 dark:border-white/10 opacity-60"
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 font-black text-xs text-stone-950 dark:text-white min-w-0">
-                              <span className={`text-base ${isLit ? "" : "grayscale opacity-50"}`}>{sk.icon}</span>
-                              <span className={`truncate ${isLit ? "text-stone-950 dark:text-white" : "text-stone-500 dark:text-slate-300"}`}>{sk.name}</span>
-                              <span className="text-[10px] text-amber-800 dark:text-[#CCFF00] font-black shrink-0">
-                                ({sk.type})
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                              {isLit ? (
-                                <span className="text-[10px] font-black px-2 py-0.5 rounded-full bg-[#D1FAE5] dark:bg-[#CCFF00]/15 text-emerald-900 dark:text-[#CCFF00] border border-emerald-500/40 dark:border-[#CCFF00]/40 flex items-center gap-1">
-                                  <CheckCircle2 className="w-3 h-3 text-emerald-600 dark:text-[#CCFF00]" />
-                                  <span>{isEn ? `Lv.${reqLevel} Active` : `${reqLevel}级·已点亮`}</span>
-                                </span>
-                              ) : (
-                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-stone-200 dark:bg-white/10 text-stone-600 dark:text-slate-300 border border-stone-300 dark:border-white/20 flex items-center gap-1">
-                                  <Lock className="w-3 h-3" />
-                                  <span>{isEn ? `Req. Lv.${reqLevel}` : `需达到 ${reqLevel} 级点亮`}</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                          <p className={`text-[11px] leading-relaxed font-medium pl-6 ${isLit ? "text-stone-700 dark:text-slate-200" : "text-stone-500 dark:text-slate-400"}`}>
-                            {sk.desc}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </div>
-          );
-        })()}
+        {selectedAsset && (
+          <ArchetypeDetailContent
+            asset={selectedAsset}
+            representativeIdentity={selectedRepIdentity}
+          />
+        )}
       </BottomSheet>
     </div>
   );

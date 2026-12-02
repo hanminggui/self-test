@@ -304,8 +304,6 @@ export interface I18nDictionary {
     bannerGuideTitle: string;
     bannerGuideDescWithHistory: string;
     bannerGuideDescEmpty: string;
-    bannerQuickEquipLatest: string;
-    bannerUnequipBtn: string;
     identitySwitcherTitle: string;
     identitySwitcherDesc: string;
     identityOAuthTitle: string;
@@ -377,10 +375,6 @@ export interface I18nDictionary {
     accuracyTier1: string;
     accuracyTier2: string;
     accuracyTier3: string;
-    equipBtn: string;
-    equippedBtn: string;
-    equippingBtn: string;
-    equipFailed: string;
     downloadPngBtn: string;
     downloadedPngBtn: string;
     downloadSvgBtn: string;
@@ -418,11 +412,5 @@ export interface I18nDictionary {
     currentTierLabel: string;
     skillLitBadge: string;
     skillLockedBadge: string;
-    equipRepBtn: string;
-    equippedRepBtn: string;
-    equippingRepBtn: string;
-    equipRepHint: string;
-    equipRepActiveHint: string;
-    equipRepError: string;
   };
 }

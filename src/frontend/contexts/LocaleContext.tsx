@@ -3,6 +3,7 @@ import {
   DEFAULT_LOCALE,
   formatMessage as formatI18nMessage,
   getDictionary,
+  getLocale,
   normalizeLocale,
   setGlobalLocale,
   type I18nDictionary,
@@ -79,7 +80,7 @@ export const LocaleProvider: React.FC<{
 export function useLocale(): LocaleContextType {
   const ctx = useContext(LocaleContext);
   if (!ctx) {
-    const fallbackLocale = DEFAULT_LOCALE;
+    const fallbackLocale = getLocale();
     const dict = getDictionary(fallbackLocale);
     return {
       locale: fallbackLocale,

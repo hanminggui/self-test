@@ -286,3 +286,112 @@ export function getAvatarThemeTokens(
     "--stroke-thin": "1.2px",
   };
 }
+
+export function getIdentityVisualSignature(
+  quadrantCode?: string | null,
+  traits?: Partial<CognitiveIdentityTraits> | null
+): string {
+  const quad = normalizeQuadrantCode(quadrantCode);
+  const t = sanitizeTraits(traits);
+  return `${quad}:T${t.acuity_tier}-T${t.metacog_tier}-T${t.calibration_tier}-T${t.accuracy_tier}`;
+}
+
+export interface MergedCognitiveIdentity {
+  signature: string;
+  representative: {
+    session_id: string;
+    quadrant_code: CanonicalQuadrantCode;
+    traits: CognitiveIdentityTraits;
+    unlocked_at: string;
+  };
+  session_ids: string[];
+  count: number;
+  latest_unlocked_at: string;
+}
+
+function compareUnlockedAt(a: string, b: string): number {
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isFinite(ta) && Number.isFinite(tb)) {
+    return ta - tb;
+  }
+  return a.localeCompare(b);
+}
+
+/**
+ * Merges visually identical Cognitive Identities (same quadrant_code + identical 4D tiers)
+ * while preserving first-appearance order and retaining all underlying session_ids.
+ */
+export function mergeDuplicateIdentities<
+  T extends {
+    session_id: string;
+    quadrant_code: string;
+    traits: CognitiveIdentityTraits;
+    unlocked_at: string;
+  },
+>(
+  identities: readonly T[],
+  equippedSessionId?: string | null
+): MergedCognitiveIdentity[] {
+  interface GroupAccumulator {
+    signature: string;
+    newestCandidate: MergedCognitiveIdentity["representative"];
+    equippedCandidate: MergedCognitiveIdentity["representative"] | null;
+    session_ids: string[];
+    seenIds: Set<string>;
+    latest_unlocked_at: string;
+  }
+
+  const groupMap = new Map<string, GroupAccumulator>();
+  const orderedGroups: GroupAccumulator[] = [];
+
+  for (const item of identities) {
+    const quad = normalizeQuadrantCode(item.quadrant_code);
+    const cleanTraits = sanitizeTraits(item.traits);
+    const signature = getIdentityVisualSignature(quad, cleanTraits);
+    const candidate: MergedCognitiveIdentity["representative"] = {
+      session_id: item.session_id,
+      quadrant_code: quad,
+      traits: cleanTraits,
+      unlocked_at: item.unlocked_at,
+    };
+
+    let group = groupMap.get(signature);
+    if (!group) {
+      group = {
+        signature,
+        newestCandidate: candidate,
+        equippedCandidate:
+          equippedSessionId && item.session_id === equippedSessionId ? candidate : null,
+        session_ids: [item.session_id],
+        seenIds: new Set([item.session_id]),
+        latest_unlocked_at: item.unlocked_at,
+      };
+      groupMap.set(signature, group);
+      orderedGroups.push(group);
+      continue;
+    }
+
+    if (!group.seenIds.has(item.session_id)) {
+      group.seenIds.add(item.session_id);
+      group.session_ids.push(item.session_id);
+    }
+
+    if (compareUnlockedAt(item.unlocked_at, group.latest_unlocked_at) > 0) {
+      group.latest_unlocked_at = item.unlocked_at;
+      group.newestCandidate = candidate;
+    }
+
+    if (equippedSessionId && item.session_id === equippedSessionId) {
+      group.equippedCandidate = candidate;
+    }
+  }
+
+  return orderedGroups.map((group) => ({
+    signature: group.signature,
+    representative: group.equippedCandidate ?? group.newestCandidate,
+    session_ids: group.session_ids,
+    count: group.session_ids.length,
+    latest_unlocked_at: group.latest_unlocked_at,
+  }));
+}

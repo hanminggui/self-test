@@ -7,6 +7,10 @@ import { UserNav } from "../src/frontend/components/auth/UserNav";
 import { MobileNavDrawer } from "../src/frontend/components/layout/MobileNavDrawer";
 import { AppLayout } from "../src/frontend/components/layout/AppLayout";
 import { ProfileIdentityPanel } from "../src/frontend/components/profile/ProfileIdentityPanel";
+import {
+  getIdentityVisualSignature,
+  mergeDuplicateIdentities,
+} from "../src/frontend/components/avatar/avatarTraits";
 import { setGlobalLocale, t, type SupportedLocale } from "../src/i18n";
 import appDefault, { userManager } from "../src/backend/server";
 import { createAuthToken } from "../src/backend/auth/jwt";
@@ -218,11 +222,14 @@ describe("Global Avatar Switching & Profile (/me) Panoramic Banner Gating", () =
       );
 
       expect(htmlZh).not.toContain('data-testid="profile-panoramic-banner"');
+      expect(htmlZh).not.toContain('data-testid="banner-unequip-btn"');
+      expect(htmlZh).not.toContain('data-testid="guide-quick-equip-btn"');
       expect(htmlZh).toContain('data-testid="profile-banner-guide-card"');
       expect(htmlZh).toContain('data-testid="profile-center-avatar"');
       expect(htmlZh).toContain('data-avatar-mode="oauth"');
       expect(htmlZh).toContain("https://example.com/oauth-alice.png");
       expect(htmlZh).toContain(t("zh-CN").profile.bannerGuideTitle);
+      expect(htmlZh).toContain('data-testid="identity-switcher-panel"');
       expect(htmlZh).toContain('data-testid="identity-option-oauth"');
       expect(htmlZh).toContain('data-testid="identity-option-sess-equipped-001"');
       expect(htmlZh).toContain('data-testid="identity-option-sess-second-002"');
@@ -249,7 +256,10 @@ describe("Global Avatar Switching & Profile (/me) Panoramic Banner Gating", () =
       );
 
       expect(html).toContain('data-testid="profile-panoramic-banner"');
+      expect(html).not.toContain('data-testid="banner-unequip-btn"');
+      expect(html).not.toContain('data-testid="guide-quick-equip-btn"');
       expect(html).not.toContain('data-testid="profile-banner-guide-card"');
+      expect(html).toContain('data-testid="identity-switcher-panel"');
       expect(html).toContain('data-variant="banner"');
       expect(html).toContain('preserveAspectRatio="xMidYMid slice"');
       expect(html).toContain('data-archetype="Q2-EVO"');
@@ -470,7 +480,140 @@ describe("Global Avatar Switching & Profile (/me) Panoramic Banner Gating", () =
       );
       expect(unequippedHtml).toContain('data-testid="profile-banner-guide-card"');
       expect(unequippedHtml).not.toContain('data-testid="profile-panoramic-banner"');
+      expect(unequippedHtml).not.toContain('data-testid="banner-unequip-btn"');
+      expect(unequippedHtml).not.toContain('data-testid="guide-quick-equip-btn"');
       expect(unequippedHtml).toContain(oauthAvatar);
+    });
+  });
+
+  describe("4. Visual-Signature Deduplication in Profile Identity Switcher", () => {
+    const identicalApexTraits = {
+      acuity_tier: 3 as const,
+      metacog_tier: 3 as const,
+      calibration_tier: 3 as const,
+      accuracy_tier: 3 as const,
+    };
+    const adeptTraits = {
+      acuity_tier: 2 as const,
+      metacog_tier: 2 as const,
+      calibration_tier: 2 as const,
+      accuracy_tier: 2 as const,
+    };
+
+    const duplicatedIdentities: CognitiveIdentityRecord[] = [
+      {
+        session_id: "sess-q1-newest",
+        quadrant_code: "Q1-CAL",
+        traits: identicalApexTraits,
+        unlocked_at: "2026-11-30T05:00:00.000Z",
+      },
+      {
+        session_id: "sess-q1-mid",
+        quadrant_code: "Q1-CAL",
+        traits: identicalApexTraits,
+        unlocked_at: "2026-11-29T05:00:00.000Z",
+      },
+      {
+        session_id: "sess-q1-diff-tier",
+        quadrant_code: "Q1-CAL",
+        traits: adeptTraits,
+        unlocked_at: "2026-11-28T05:00:00.000Z",
+      },
+      {
+        session_id: "sess-q1-oldest",
+        quadrant_code: "Q1-CAL",
+        traits: identicalApexTraits,
+        unlocked_at: "2026-11-27T05:00:00.000Z",
+      },
+    ];
+
+    test("mergeDuplicateIdentities merges visually identical profiles while keeping differing tier variants separate", () => {
+      expect(getIdentityVisualSignature("Q1-CAL", identicalApexTraits)).toBe("Q1-CAL:T3-T3-T3-T3");
+      expect(getIdentityVisualSignature("Q1-CAL", adeptTraits)).toBe("Q1-CAL:T2-T2-T2-T2");
+
+      // Duplicate session_ids in input must not inflate count
+      const merged = mergeDuplicateIdentities([
+        ...duplicatedIdentities,
+        duplicatedIdentities[0],
+      ]);
+
+      expect(merged.length).toBe(2);
+      expect(merged[0].signature).toBe("Q1-CAL:T3-T3-T3-T3");
+      expect(merged[0].count).toBe(3);
+      expect(merged[0].session_ids).toEqual([
+        "sess-q1-newest",
+        "sess-q1-mid",
+        "sess-q1-oldest",
+      ]);
+      expect(merged[0].representative.session_id).toBe("sess-q1-newest");
+      expect(merged[0].latest_unlocked_at).toBe("2026-11-30T05:00:00.000Z");
+
+      expect(merged[1].signature).toBe("Q1-CAL:T2-T2-T2-T2");
+      expect(merged[1].count).toBe(1);
+      expect(merged[1].session_ids).toEqual(["sess-q1-diff-tier"]);
+
+      // When equippedSessionId points to an older session in the group, representative follows it
+      const mergedWithEquippedOld = mergeDuplicateIdentities(
+        duplicatedIdentities,
+        "sess-q1-oldest"
+      );
+      expect(mergedWithEquippedOld[0].representative.session_id).toBe("sess-q1-oldest");
+      expect(mergedWithEquippedOld[0].count).toBe(3);
+      expect(mergedWithEquippedOld[0].latest_unlocked_at).toBe("2026-11-30T05:00:00.000Z");
+    });
+
+    test("ProfileIdentityPanel renders merged ×N badge, keeps separate tiers distinct, and treats equipped older session as active", () => {
+      const equippedOlder = duplicatedIdentities[3];
+      const equippedUser: User = {
+        ...baseUser,
+        metadata: { equipped_identity_id: equippedOlder.session_id },
+      };
+
+      const htmlZh = renderWithUser(
+        <ProfileIdentityPanel
+          identities={duplicatedIdentities}
+          sessions={[]}
+          onSelectIdentity={async () => {}}
+          onStartAssessment={() => {}}
+        />,
+        {
+          user: equippedUser,
+          equippedIdentity: equippedOlder,
+        },
+        "zh-CN"
+      );
+
+      // 4 underlying sessions -> 2 deduplicated cards (3 identical merged + 1 distinct tier)
+      expect(htmlZh).toContain('data-testid="profile-panoramic-banner"');
+      expect(htmlZh).toContain('data-testid="identity-option-sess-q1-oldest"');
+      expect(htmlZh).toContain('data-identity-count="3"');
+      expect(htmlZh).toContain('data-testid="identity-count-badge-sess-q1-oldest"');
+      expect(htmlZh).toContain("×3");
+      expect(htmlZh).toContain('aria-pressed="true"');
+      expect(htmlZh).not.toContain('data-testid="identity-option-sess-q1-newest"');
+      expect(htmlZh).not.toContain('data-testid="identity-option-sess-q1-mid"');
+
+      // Different tier variant stays distinct with count=1 and no ×1 badge
+      expect(htmlZh).toContain('data-testid="identity-option-sess-q1-diff-tier"');
+      expect(htmlZh).toContain('data-identity-count="1"');
+      expect(htmlZh).not.toContain('data-testid="identity-count-badge-sess-q1-diff-tier"');
+
+      // en-US render must have zero CJK characters even with merged ×3 badge
+      const htmlEn = renderWithUser(
+        <ProfileIdentityPanel
+          identities={duplicatedIdentities}
+          sessions={[]}
+          onSelectIdentity={async () => {}}
+          onStartAssessment={() => {}}
+        />,
+        {
+          user: equippedUser,
+          equippedIdentity: equippedOlder,
+        },
+        "en-US"
+      );
+      expect(htmlEn).toContain("×3");
+      expect(htmlEn).not.toMatch(/[\u4e00-\u9fff]/);
     });
   });
 });

@@ -3,8 +3,6 @@ import {
   Sparkles,
   Lock,
   Check,
-  RotateCcw,
-  RefreshCw,
   Compass,
   Layers,
   ChevronDown,
@@ -19,7 +17,11 @@ import type { CognitiveIdentityRecord } from "../../../backend/models";
 import type { SubjectPoint } from "../../types/admin";
 import { CompositeArchetypeAvatar } from "../avatar/CompositeArchetypeAvatar";
 import { UserAvatar } from "../avatar/UserAvatar";
-import { normalizeQuadrantCode, parseAvatarTraits } from "../avatar/avatarTraits";
+import {
+  mergeDuplicateIdentities,
+  normalizeQuadrantCode,
+  parseAvatarTraits,
+} from "../avatar/avatarTraits";
 
 export interface ProfileIdentityPanelProps {
   identities: CognitiveIdentityRecord[];
@@ -116,25 +118,30 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
     }
   };
 
-  // Ensure the currently equipped identity is always visible even when collapsed
+  const mergedIdentities = useMemo(
+    () => mergeDuplicateIdentities(resolvedIdentities, equippedIdentityId),
+    [resolvedIdentities, equippedIdentityId]
+  );
+
+  // Ensure the currently equipped identity group is always visible even when collapsed
   const visibleIdentities = useMemo(() => {
-    if (showAll || resolvedIdentities.length <= INITIAL_VISIBLE_IDENTITIES) {
-      return resolvedIdentities;
+    if (showAll || mergedIdentities.length <= INITIAL_VISIBLE_IDENTITIES) {
+      return mergedIdentities;
     }
-    const head = resolvedIdentities.slice(0, INITIAL_VISIBLE_IDENTITIES);
+    const head = mergedIdentities.slice(0, INITIAL_VISIBLE_IDENTITIES);
     if (
       equippedIdentityId &&
-      !head.some((item) => item.session_id === equippedIdentityId)
+      !head.some((item) => item.session_ids.includes(equippedIdentityId))
     ) {
-      const equippedItem = resolvedIdentities.find(
-        (item) => item.session_id === equippedIdentityId
+      const equippedGroup = mergedIdentities.find((item) =>
+        item.session_ids.includes(equippedIdentityId)
       );
-      if (equippedItem) {
-        return [equippedItem, ...head.slice(0, INITIAL_VISIBLE_IDENTITIES - 1)];
+      if (equippedGroup) {
+        return [equippedGroup, ...head.slice(0, INITIAL_VISIBLE_IDENTITIES - 1)];
       }
     }
     return head;
-  }, [resolvedIdentities, showAll, equippedIdentityId]);
+  }, [mergedIdentities, showAll, equippedIdentityId]);
 
   const activeSession = activeEquippedIdentity
     ? sessionMap.get(activeEquippedIdentity.session_id)
@@ -199,22 +206,7 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
               </div>
             </div>
 
-            <div className="w-full sm:w-auto flex items-center justify-between sm:justify-end gap-3 shrink-0">
-              <button
-                type="button"
-                onClick={() => handleSelect(null)}
-                disabled={isBusy}
-                data-testid="banner-unequip-btn"
-                className="min-h-[44px] px-3.5 py-2 rounded-xl bg-white/95 dark:bg-[#12121C]/95 hover:bg-amber-50 dark:hover:bg-white/10 border-2 border-stone-900 dark:border-white/25 text-xs font-black text-stone-900 dark:text-white shadow-[0_2px_0_#1c1917] dark:shadow-none active:translate-y-0.5 transition-all cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
-              >
-                {isUpdatingTarget(null) ? (
-                  <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <RotateCcw className="w-3.5 h-3.5" />
-                )}
-                <span>{t.profile.bannerUnequipBtn}</span>
-              </button>
-
+            <div className="shrink-0 self-end sm:self-center">
               <div data-testid="profile-center-avatar" className="shrink-0">
                 <UserAvatar
                   user={user}
@@ -251,32 +243,17 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
                 </h2>
 
                 <p className="text-xs sm:text-sm text-stone-700 dark:text-slate-300 font-medium leading-relaxed break-words">
-                  {resolvedIdentities.length > 0
+                  {mergedIdentities.length > 0
                     ? formatMessage(t.profile.bannerGuideDescWithHistory, {
-                        count: resolvedIdentities.length,
+                        count: mergedIdentities.length,
                       })
                     : t.profile.bannerGuideDescEmpty}
                 </p>
               </div>
             </div>
 
-            <div className="shrink-0 flex items-center gap-2 w-full sm:w-auto">
-              {resolvedIdentities.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => handleSelect(resolvedIdentities[0].session_id)}
-                  disabled={isBusy}
-                  data-testid="guide-quick-equip-btn"
-                  className={PRIMARY_CTA_CLASS}
-                >
-                  {isUpdatingTarget(resolvedIdentities[0].session_id) ? (
-                    <RefreshCw className="w-4 h-4 animate-spin" />
-                  ) : (
-                    <Sparkles className="w-4 h-4" />
-                  )}
-                  <span>{t.profile.bannerQuickEquipLatest}</span>
-                </button>
-              ) : (
+            {mergedIdentities.length === 0 && (
+              <div className="shrink-0 flex items-center gap-2 w-full sm:w-auto">
                 <button
                   type="button"
                   onClick={onStartAssessment}
@@ -285,14 +262,14 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
                   <Compass className="w-4 h-4" />
                   <span>{t.profile.startAssessmentBtn}</span>
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
-      {/* 2. Cognitive Identity & OAuth Avatar Switcher */}
-      {resolvedIdentities.length > 0 && (
+      {/* 2. Cognitive Identity & OAuth Avatar Switcher (Sole Equip / Unequip Entry Point) */}
+      {mergedIdentities.length > 0 && (
         <div
           data-testid="identity-switcher-panel"
           className="p-4 sm:p-6 rounded-[24px] bg-white dark:bg-[#0E0E16] border-2 border-stone-900 dark:border-white/20 shadow-[0_4px_0_#1c1917] dark:shadow-[4px_4px_0px_#CCFF00] space-y-4 w-full min-w-0"
@@ -359,15 +336,21 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
               )}
             </div>
 
-            {/* Options 1..N: Derived Cognitive Identities */}
-            {visibleIdentities.map((identity) => {
-              const isEquipped = equippedIdentityId === identity.session_id;
-              const isPendingThis = isUpdatingTarget(identity.session_id);
-              const matchedSession = sessionMap.get(identity.session_id);
-              const def = getArchetypeDefinition(identity.quadrant_code, locale);
+            {/* Options 1..N: Deduplicated Cognitive Identities */}
+            {visibleIdentities.map((merged) => {
+              const rep = merged.representative;
+              const isEquipped = Boolean(
+                equippedIdentityId && merged.session_ids.includes(equippedIdentityId)
+              );
+              const isPendingThis =
+                pendingAction.status === "updating" &&
+                pendingAction.targetId !== null &&
+                merged.session_ids.includes(pendingAction.targetId);
+              const matchedSession = sessionMap.get(rep.session_id);
+              const def = getArchetypeDefinition(rep.quadrant_code, locale);
               const roleTitle = matchedSession?.role_title || def.role_title;
-              const dateLabel = identity.unlocked_at
-                ? new Date(identity.unlocked_at).toLocaleDateString(locale, {
+              const dateLabel = merged.latest_unlocked_at
+                ? new Date(merged.latest_unlocked_at).toLocaleDateString(locale, {
                     month: "2-digit",
                     day: "2-digit",
                   })
@@ -375,15 +358,17 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
 
               return (
                 <div
-                  key={identity.session_id}
-                  data-testid={`identity-option-${identity.session_id}`}
+                  key={merged.signature}
+                  data-testid={`identity-option-${rep.session_id}`}
+                  data-identity-signature={merged.signature}
+                  data-identity-count={merged.count}
                   className={getOptionCardClass(isEquipped)}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <div className="w-11 h-11 rounded-xl overflow-hidden border-2 border-stone-900 dark:border-white/20 bg-white dark:bg-[#08080C] shrink-0">
                       <CompositeArchetypeAvatar
-                        quadrantCode={identity.quadrant_code}
-                        traits={identity.traits}
+                        quadrantCode={rep.quadrant_code}
+                        traits={rep.traits}
                         variant="avatar"
                         showAnimation={false}
                         className="w-full h-full"
@@ -395,13 +380,21 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
                           {roleTitle}
                         </span>
                         <span className="text-[10px] font-mono font-bold text-stone-600 dark:text-slate-300 shrink-0">
-                          {identity.quadrant_code}
+                          {rep.quadrant_code}
                         </span>
+                        {merged.count > 1 && (
+                          <span
+                            data-testid={`identity-count-badge-${rep.session_id}`}
+                            className="text-[10px] font-mono font-black px-1.5 py-0.2 rounded-md bg-amber-100 dark:bg-[#CCFF00]/20 text-amber-900 dark:text-[#CCFF00] border border-amber-500/40 dark:border-[#CCFF00]/40 shrink-0"
+                          >
+                            ×{merged.count}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[10px] font-mono text-stone-600 dark:text-slate-400 truncate">
                         {dateLabel ? `${dateLabel} · ` : ""}
-                        T{identity.traits.acuity_tier}/T{identity.traits.metacog_tier}/T
-                        {identity.traits.calibration_tier}/T{identity.traits.accuracy_tier}
+                        T{rep.traits.acuity_tier}/T{rep.traits.metacog_tier}/T
+                        {rep.traits.calibration_tier}/T{rep.traits.accuracy_tier}
                       </div>
                     </div>
                   </div>
@@ -424,7 +417,7 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
                   ) : (
                     <button
                       type="button"
-                      onClick={() => handleSelect(identity.session_id)}
+                      onClick={() => handleSelect(rep.session_id)}
                       disabled={isBusy}
                       aria-pressed={false}
                       className="min-h-[44px] px-3 py-1.5 rounded-xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#12121C] dark:hover:bg-[#CCFF00] dark:hover:text-[#08080C] text-stone-950 dark:text-[#CCFF00] border-2 border-stone-900 dark:border-[#CCFF00] text-xs font-black shrink-0 cursor-pointer disabled:opacity-60 transition-colors"
@@ -439,7 +432,7 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
             })}
           </div>
 
-          {resolvedIdentities.length > INITIAL_VISIBLE_IDENTITIES && (
+          {mergedIdentities.length > INITIAL_VISIBLE_IDENTITIES && (
             <div className="flex justify-center pt-1">
               <button
                 type="button"
@@ -456,7 +449,7 @@ export const ProfileIdentityPanel: React.FC<ProfileIdentityPanelProps> = ({
                     <ChevronDown className="w-3.5 h-3.5" />
                     <span>
                       {formatMessage(t.profile.identityShowAll, {
-                        count: resolvedIdentities.length,
+                        count: mergedIdentities.length,
                       })}
                     </span>
                   </>

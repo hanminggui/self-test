@@ -42,6 +42,7 @@ import { GamifiedTransition } from "./components/game/GamifiedTransition";
 import { MobileAssessmentView } from "./components/game/MobileAssessmentView";
 import { CognitiveMetricsRadar } from "./components/game/CognitiveMetricsRadar";
 import { PosterModal } from "./components/share/PosterModal";
+import { IdentityShowcaseCard } from "./components/avatar/IdentityShowcaseCard";
 import { MobileNavDrawer } from "./components/layout/MobileNavDrawer";
 import {
   extractSessionIdFromUrl,
@@ -99,6 +100,11 @@ interface SkillItem {
 interface ReportData {
   session_id: string;
   subject_name: string;
+  user_id?: string | null;
+  visibility?: "private" | "anonymous" | "public";
+  quadrant_code?: string;
+  metrics?: any;
+  referrer_session_id?: string | null;
   diagnostic_profile: {
     archetype?: string;
     role_title: string;
@@ -579,7 +585,7 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
     } as any;
   }, [report, locale]);
 
-  // Sync latest report from backend on locale toggle in REPORT phase
+  // Sync latest report from backend on locale toggle or session claim in REPORT phase
   useEffect(() => {
     if (stage !== "REPORT" || !sessionId) return;
     let isCancelled = false;
@@ -599,7 +605,7 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
     return () => {
       isCancelled = true;
     };
-  }, [locale, stage, sessionId]);
+  }, [locale, stage, sessionId, sessionSyncVersion]);
 
   // Current trial hint cost
   const hintsCost = unlockedHints.length === 0 ? 0 : unlockedHints.length === 1 ? 1 : 3;
@@ -1579,6 +1585,19 @@ export default function App({ inAppLayout = false, onNavigate }: AppProps = {}) 
                   </button>
                 </div>
               )}
+
+              {/* 核心认知身份与高清立绘/头像展示卡 */}
+              <IdentityShowcaseCard
+                quadrantCode={profile.quadrant_code || (displayReport as any).quadrant_code || "Q1-CAL"}
+                metrics={
+                  displayReport.metrics || {
+                    ...((displayReport as any).metacognitive_metrics || {}),
+                    first_order_accuracy: (displayReport as any).summary?.first_order_accuracy,
+                  }
+                }
+                subjectName={displayReport.subject_name}
+                praiseTagline={profile.praise_tagline}
+              />
 
               {/* 专属性格解压/先锋名片大卡片 */}
               <div className="bg-white dark:bg-[#0E0E16] rounded-[28px] p-5 sm:p-8 md:p-12 relative overflow-hidden text-center shadow-[0_6px_0_#1c1917] sm:shadow-[0_8px_0_#1c1917] dark:shadow-[4px_4px_0px_#CCFF00] sm:dark:shadow-[6px_6px_0px_#CCFF00] border-[2.5px] border-stone-900 dark:border-white/20">
