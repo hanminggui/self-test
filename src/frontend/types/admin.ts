@@ -55,6 +55,7 @@ export interface SubjectPoint {
   ive: number;
   cognitive_manifold_vector: [number, number, number, number];
   role_title?: string;
+  praise_tagline?: string;
   clinical_summary?: string;
   metadata?: any;
 }

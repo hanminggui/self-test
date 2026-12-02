@@ -40,14 +40,18 @@ import { getOctantSectorConfigs } from "./constants/adminConstants";
 import { getArchetypeDefinition } from "../backend/archetype_matrix";
 import { PosterModal } from "./components/share/PosterModal";
 import { ProfileSettings } from "./components/profile/ProfileSettings";
+import { ProfileIdentityPanel } from "./components/profile/ProfileIdentityPanel";
 import type { SubjectPoint } from "./types/admin";
+import type { CognitiveIdentityRecord } from "../backend/models";
 
 export const ProfileDashboard: React.FC = () => {
-  const { user, loading: userLoading, openAuthModal, sessionSyncVersion } = useUser();
+  const { user, loading: userLoading, openAuthModal, sessionSyncVersion, equipIdentity } = useUser();
   const { locale, t } = useLocale();
   const isEn = locale === "en-US";
 
   const [sessions, setSessions] = useState<SubjectPoint[]>([]);
+  const [identities, setIdentities] = useState<CognitiveIdentityRecord[]>([]);
+  const [assetsEquippedId, setAssetsEquippedId] = useState<string | null | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -75,22 +79,38 @@ export const ProfileDashboard: React.FC = () => {
   const [fullReportData, setFullReportData] = useState<any | null>(null);
   const [loadingReportId, setLoadingReportId] = useState<string | null>(null);
 
-  // Fetch personal sessions from /api/me/sessions
+  const userId = user?.id || null;
+
+  // Fetch personal sessions & derived cognitive identities
   const fetchSessions = useCallback(async () => {
-    if (!user) {
+    if (!userId) {
+      setIdentities([]);
+      setAssetsEquippedId(undefined);
       setLoading(false);
       return;
     }
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(`/api/me/sessions?lang=${encodeURIComponent(locale)}`, {
-        headers: { Accept: "application/json" },
-      });
-      if (res.ok) {
-        const data = await res.json();
+      const [sessionsRes, assetsRes] = await Promise.all([
+        fetch(`/api/me/sessions?lang=${encodeURIComponent(locale)}`, {
+          headers: { Accept: "application/json" },
+        }),
+        fetch(`/api/me/assets?lang=${encodeURIComponent(locale)}`, {
+          headers: { Accept: "application/json" },
+        }).catch(() => null),
+      ]);
+
+      if (assetsRes && assetsRes.ok) {
+        const assetsData = await assetsRes.json();
+        setIdentities(assetsData.identities || []);
+        setAssetsEquippedId(assetsData.equipped_identity_id ?? null);
+      }
+
+      if (sessionsRes.ok) {
+        const data = await sessionsRes.json();
         setSessions(data.sessions || []);
-      } else if (res.status === 401) {
+      } else if (sessionsRes.status === 401) {
         setError(t.profile?.loginPromptTitle || "请先登录");
       } else {
         setError("加载评测历史失败");
@@ -100,7 +120,18 @@ export const ProfileDashboard: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [user, locale, t]);
+  }, [userId, locale, t]);
+
+  const handleSelectIdentity = useCallback(
+    async (sessionId: string | null) => {
+      const result = await equipIdentity(sessionId);
+      if (result.success) {
+        setAssetsEquippedId(result.equipped_identity_id);
+      }
+      return result;
+    },
+    [equipIdentity]
+  );
 
   // Retroactively change session visibility (GitHub Issue #15)
   const handleUpdateSessionVisibility = async (
@@ -326,6 +357,17 @@ export const ProfileDashboard: React.FC = () => {
               </div>
             )}
 
+            {/* 0. 尊享特权：严格基于 equipped_identity_id 门控的全景立绘 Banner 与身份切换器 */}
+            {!error && (!loading || sessions.length > 0) && (
+              <ProfileIdentityPanel
+                identities={identities}
+                sessions={sessions}
+                equippedIdentityIdOverride={assetsEquippedId}
+                onSelectIdentity={handleSelectIdentity}
+                onStartAssessment={handleReturnToAssessment}
+              />
+            )}
+
             {/* State 3: Empty State */}
             {!loading && sessions.length === 0 && !error && (
               <div className="w-full py-16 px-6 text-center rounded-[28px] bg-white dark:bg-[#12121C] border-2 border-stone-900 dark:border-white/20 shadow-[0_4px_0_#1c1917] dark:shadow-none flex flex-col items-center justify-center space-y-5">
@@ -354,6 +396,7 @@ export const ProfileDashboard: React.FC = () => {
             {/* State 4: Has History */}
             {sessions.length > 0 && summaryStats && (
               <>
+
                 {/* 1. Summary Metric KPI Grid (Adaptive Single/Double Column with Mobile Fold) */}
                 <div className="space-y-2.5">
                   <div className="sm:hidden flex items-center justify-between px-1">

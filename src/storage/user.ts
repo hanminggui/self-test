@@ -23,6 +23,7 @@ export interface UserMetadata {
   default_visibility?: SessionVisibilityPreference;
   social_links?: UserSocialLinks;
   custom_avatar?: string;
+  equipped_identity_id?: string | null;
   providers?: Record<string, {
     id: string | number;
     username?: string;

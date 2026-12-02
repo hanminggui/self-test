@@ -1,7 +1,9 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
 import {
   DEFAULT_LOCALE,
+  formatMessage as formatI18nMessage,
   getDictionary,
+  getLocale,
   normalizeLocale,
   setGlobalLocale,
   type I18nDictionary,
@@ -16,7 +18,7 @@ interface LocaleContextType {
   formatMessage: (template: string, params: Record<string, string | number>) => string;
 }
 
-const LocaleContext = createContext<LocaleContextType | null>(null);
+export const LocaleContext = createContext<LocaleContextType | null>(null);
 
 function detectBrowserLocale(): SupportedLocale {
   if (typeof window === "undefined") return DEFAULT_LOCALE;
@@ -30,8 +32,13 @@ function detectBrowserLocale(): SupportedLocale {
   return "en-US";
 }
 
-export const LocaleProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [locale, setLocaleState] = useState<SupportedLocale>(detectBrowserLocale);
+export const LocaleProvider: React.FC<{
+  children: React.ReactNode;
+  initialLocale?: SupportedLocale;
+}> = ({ children, initialLocale }) => {
+  const [locale, setLocaleState] = useState<SupportedLocale>(
+    () => initialLocale ?? detectBrowserLocale()
+  );
 
   const setLocale = (newLocale: SupportedLocale) => {
     setLocaleState(newLocale);
@@ -73,14 +80,14 @@ export const LocaleProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 export function useLocale(): LocaleContextType {
   const ctx = useContext(LocaleContext);
   if (!ctx) {
-    const fallbackLocale = DEFAULT_LOCALE;
+    const fallbackLocale = getLocale();
     const dict = getDictionary(fallbackLocale);
     return {
       locale: fallbackLocale,
       setLocale: () => {},
       dict,
       t: dict,
-      formatMessage: (template: string) => template,
+      formatMessage: formatI18nMessage,
     };
   }
   return ctx;

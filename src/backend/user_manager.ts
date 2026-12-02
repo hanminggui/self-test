@@ -362,19 +362,13 @@ export class UserManager {
           metadata_json = ?
       WHERE id = ?
     `;
-    const updateParams = [
+    await this.executeWrite(updateSql, [
       updatedDisplayName,
       updatedAvatar,
       now,
       JSON.stringify(meta),
       user.id,
-    ];
-
-    if (this.storage.runSync) {
-      this.storage.runSync(updateSql, updateParams);
-    } else {
-      await this.storage.run(updateSql, updateParams);
-    }
+    ]);
 
     return {
       id: user.id,
@@ -383,6 +377,43 @@ export class UserManager {
       avatar_url: updatedAvatar,
       primary_provider: user.primary_provider,
       created_at: user.created_at,
+      updated_at: now,
+      metadata: meta,
+    };
+  }
+
+  private async executeWrite(sql: string, params: any[]): Promise<void> {
+    if (this.storage.runSync) {
+      this.storage.runSync(sql, params);
+    } else {
+      await this.storage.run(sql, params);
+    }
+  }
+
+  /**
+   * Non-destructively sets or clears the user's equipped Cognitive Identity session_id.
+   * Never modifies users.avatar_url so third-party OAuth avatars remain intact.
+   */
+  public async setEquippedIdentity(userId: string, sessionId: string | null): Promise<User> {
+    const user = await this.getUserById(userId);
+    if (!user) {
+      throw new Error("User not found");
+    }
+
+    const now = new Date().toISOString();
+    const meta: UserMetadata = {
+      ...(user.metadata || {}),
+      providers: { ...(user.metadata?.providers || {}) },
+      equipped_identity_id: sessionId,
+    };
+
+    await this.executeWrite(
+      `UPDATE users SET updated_at = ?, metadata_json = ? WHERE id = ?`,
+      [now, JSON.stringify(meta), user.id]
+    );
+
+    return {
+      ...user,
       updated_at: now,
       metadata: meta,
     };

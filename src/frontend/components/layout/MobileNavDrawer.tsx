@@ -20,6 +20,7 @@ import { useLocale } from "../../contexts/LocaleContext";
 import { ThemeToggle } from "../ThemeToggle";
 import { GameQuickControls } from "../game/GameQuickControls";
 import { BottomSheet } from "../common/BottomSheet";
+import { UserAvatar } from "../avatar/UserAvatar";
 
 export interface MobileNavDrawerProps {
   isOpen: boolean;
@@ -39,7 +40,7 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
   onNavigate,
   extraLinks,
 }) => {
-  const { user, logout, openAuthModal } = useUser();
+  const { user, equippedIdentity, logout, openAuthModal } = useUser();
   const { locale, setLocale, t } = useLocale();
   const isEn = String(locale).toLowerCase().startsWith("en");
 
@@ -73,17 +74,11 @@ export const MobileNavDrawer: React.FC<MobileNavDrawerProps> = ({
           {user ? (
             <div className="space-y-3">
               <div className="flex items-center gap-3">
-                {user.avatar_url ? (
-                  <img
-                    src={user.avatar_url}
-                    alt={user.display_name}
-                    className="w-11 h-11 rounded-2xl object-cover border-2 border-stone-900 dark:border-white/20 shadow-[0_2px_0_#1c1917] dark:shadow-none shrink-0"
-                  />
-                ) : (
-                  <div className="w-11 h-11 rounded-2xl bg-[#FBBF24] dark:bg-[#CCFF00] border-2 border-stone-900 dark:border-black flex items-center justify-center text-stone-950 dark:text-[#08080C] text-sm font-black shrink-0 shadow-[0_2px_0_#1c1917] dark:shadow-none">
-                    {user.display_name?.charAt(0)?.toUpperCase() || "U"}
-                  </div>
-                )}
+                <UserAvatar
+                  user={user}
+                  equippedIdentity={equippedIdentity}
+                  preset="drawer"
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center gap-1.5 flex-wrap">

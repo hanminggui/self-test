@@ -32,8 +32,16 @@ A completed human assessment session with no bound user (`user_id IS NULL`) reta
 _Avoid_: Guest history list, multiple anonymous local sessions
 
 **Cognitive Asset**:
-An archetype identity (`Q1-CAL` through `Q8-DRI`) unlocked and collected by an authenticated user through claimed or completed assessments.
+An archetype identity (`Q1-CAL` through `Q8-DRI`) aggregated at the quadrant level, unlocked and collected by an authenticated user through claimed or completed assessments.
 _Avoid_: Badge, achievement tab
+
+**Cognitive Identity**:
+An immutable, session-scoped visual identity instance (`session_id`, `quadrant_code`, and 4-dimensional trait tiers) derived from a single completed assessment, which a user may voluntarily equip as their active identity.
+_Avoid_: Permanent avatar overwrite, cosmetic skin
+
+**Identity Medal**:
+The ornamental commemorative emblem rendering of a `Cognitive Identity`, representing a specific completed assessment for showcase or export.
+_Avoid_: Generic game badge, achievement tab
 
 **Cognitive Neighborhood**:
 The localized micro-cluster consisting of a target `Completed Session` and up to 15 nearest distinct peers in the normalized 4D cognitive manifold (`d_star`, `m_ratio`, `calibration_bias`, `ive`).

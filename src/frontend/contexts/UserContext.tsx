@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import type { User } from "../../storage/user";
+import type { CognitiveIdentityRecord } from "../../backend/models";
 import { getLastCompletedSession, clearLastCompletedSession } from "../utils/sessionRoute";
 
 export interface EnabledProviders {
@@ -8,8 +9,16 @@ export interface EnabledProviders {
   google: boolean;
 }
 
+export interface EquipIdentityResult {
+  success: boolean;
+  equipped_identity_id: string | null;
+  equipped_identity: CognitiveIdentityRecord | null;
+  error?: string;
+}
+
 export interface UserContextType {
   user: User | null;
+  equippedIdentity: CognitiveIdentityRecord | null;
   loading: boolean;
   enabledProviders: EnabledProviders;
   hasAnyProvider: boolean;
@@ -20,15 +29,17 @@ export interface UserContextType {
   closeAuthModal: () => void;
   isAuthModalOpen: boolean;
   refreshUser: () => Promise<void>;
+  equipIdentity: (sessionId: string | null) => Promise<EquipIdentityResult>;
   refreshProviders: () => Promise<void>;
   sessionSyncVersion: number;
   notifySessionChanged: () => void;
 }
 
-const UserContext = createContext<UserContextType | null>(null);
+export const UserContext = createContext<UserContextType | null>(null);
 
 export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
+  const [equippedIdentity, setEquippedIdentity] = useState<CognitiveIdentityRecord | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [isAuthModalOpen, setIsAuthModalOpen] = useState<boolean>(false);
   const [sessionSyncVersion, setSessionSyncVersion] = useState<number>(0);
@@ -79,18 +90,71 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const data = await res.json();
         const resolvedUser: User | null = data.user || null;
         setUser(resolvedUser);
+        setEquippedIdentity(data.equipped_identity || null);
         if (resolvedUser) {
           await claimLocalUnclaimedSession(resolvedUser);
         }
       } else {
         setUser(null);
+        setEquippedIdentity(null);
       }
     } catch {
       setUser(null);
+      setEquippedIdentity(null);
     } finally {
       setLoading(false);
     }
   }, [claimLocalUnclaimedSession]);
+
+  const equipIdentity = useCallback(
+    async (sessionId: string | null): Promise<EquipIdentityResult> => {
+      try {
+        const res = await fetch("/api/me/identity/equip", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json" },
+          body: JSON.stringify({ session_id: sessionId }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          return {
+            success: false,
+            equipped_identity_id: equippedIdentity?.session_id ?? null,
+            equipped_identity: equippedIdentity,
+            error: data?.error || `HTTP ${res.status}`,
+          };
+        }
+
+        const nextId: string | null = data.equipped_identity_id ?? null;
+        const nextIdentity: CognitiveIdentityRecord | null = data.equipped_identity ?? null;
+        setEquippedIdentity(nextIdentity);
+        setUser((prev) =>
+          prev
+            ? {
+                ...prev,
+                metadata: {
+                  ...(prev.metadata || {}),
+                  equipped_identity_id: nextId,
+                },
+              }
+            : prev
+        );
+
+        return {
+          success: true,
+          equipped_identity_id: nextId,
+          equipped_identity: nextIdentity,
+        };
+      } catch (err: any) {
+        return {
+          success: false,
+          equipped_identity_id: equippedIdentity?.session_id ?? null,
+          equipped_identity: equippedIdentity,
+          error: err?.message || "Network error",
+        };
+      }
+    },
+    [equippedIdentity]
+  );
 
   const refreshProviders = useCallback(async () => {
     try {
@@ -135,6 +199,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await fetch("/api/auth/logout", { method: "POST" });
     } catch {}
     setUser(null);
+    setEquippedIdentity(null);
     if (typeof window !== "undefined") {
       window.history.pushState({}, "", "/");
       window.dispatchEvent(new PopStateEvent("popstate"));
@@ -148,6 +213,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
     <UserContext.Provider
       value={{
         user,
+        equippedIdentity,
         loading,
         enabledProviders,
         hasAnyProvider,
@@ -158,6 +224,7 @@ export const UserProvider: React.FC<{ children: React.ReactNode }> = ({ children
         closeAuthModal,
         isAuthModalOpen,
         refreshUser,
+        equipIdentity,
         refreshProviders,
         sessionSyncVersion,
         notifySessionChanged,
@@ -173,15 +240,22 @@ export function useUser(): UserContextType {
   if (!ctx) {
     return {
       user: null,
+      equippedIdentity: null,
       loading: false,
       enabledProviders: { github: true, linuxdo: true, google: true },
       hasAnyProvider: true,
       login: () => {},
+      devLogin: async () => {},
       logout: async () => {},
       openAuthModal: () => {},
       closeAuthModal: () => {},
       isAuthModalOpen: false,
       refreshUser: async () => {},
+      equipIdentity: async () => ({
+        success: false,
+        equipped_identity_id: null,
+        equipped_identity: null,
+      }),
       refreshProviders: async () => {},
       sessionSyncVersion: 0,
       notifySessionChanged: () => {},

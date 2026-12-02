@@ -6,6 +6,16 @@
 
 import type { SupportedLocale } from "../i18n";
 import type { SessionVisibilityPreference } from "../storage/user";
+import type { CanonicalQuadrantCode, CognitiveIdentityTraits } from "../frontend/components/avatar/avatarTraits";
+
+export type { CanonicalQuadrantCode, CognitiveIdentityTraits };
+
+export interface CognitiveIdentityRecord {
+  session_id: string;
+  quadrant_code: CanonicalQuadrantCode;
+  traits: CognitiveIdentityTraits;
+  unlocked_at: string;
+}
 
 export type SessionVisibility = SessionVisibilityPreference;
 
