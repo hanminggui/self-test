@@ -87,7 +87,7 @@ const AppRouter: React.FC = () => {
       case "history":
         return <ProfileDashboard />;
       case "leaderboard":
-        return <LeaderboardPage onNavigate={navigate} />;
+        return <LeaderboardPage inAppLayout={resolved.inAppLayout} onNavigate={navigate} />;
       case "settings":
         return <SettingsPage />;
       case "assets":

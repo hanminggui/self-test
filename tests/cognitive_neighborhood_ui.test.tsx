@@ -7,6 +7,9 @@ import { LocaleProvider } from "../src/frontend/contexts/LocaleContext";
 import { UserProvider } from "../src/frontend/contexts/UserContext";
 import { CognitiveNeighborhoodPanel } from "../src/frontend/components/analytics/CognitiveNeighborhoodPanel";
 import { LeaderboardPage } from "../src/frontend/pages/LeaderboardPage";
+import { LeaderboardPodium } from "../src/frontend/components/leaderboard/LeaderboardPodium";
+import { LeaderboardTable } from "../src/frontend/components/leaderboard/LeaderboardTable";
+import type { LeaderboardEntry } from "../src/backend/leaderboard";
 import type { CognitiveNeighborhoodResponse } from "../src/backend/models";
 import type { SubjectPoint } from "../src/frontend/types/admin";
 
@@ -44,8 +47,11 @@ function makeSubject(id: string, name: string, overrides: Partial<SubjectPoint> 
   };
 }
 
-function renderWithProviders(node: React.ReactElement): string {
-  const store: Record<string, string> = { mind_star_map_locale: "en-US", mind_star_map_theme: "dark" };
+function renderWithProviders(
+  node: React.ReactElement,
+  themeMode: "light" | "dark" = "dark"
+): string {
+  const store: Record<string, string> = { mind_star_map_locale: "en-US", mind_star_map_theme: themeMode };
   (globalThis as any).localStorage = {
     getItem: (k: string) => store[k] ?? null,
     setItem: (k: string, v: string) => {
@@ -148,11 +154,121 @@ describe("Cognitive Neighborhood Static Panel", () => {
     expect(sparseHtml).not.toContain('aria-valuenow="100"');
   });
 
-  test("LeaderboardPage renders standalone leaderboard dimensions and navigation without embedding 3D canvases", () => {
-    const html = renderWithProviders(<LeaderboardPage initialSessionId={null} />);
-    expect(html).toContain("Cognitive Leaderboard");
-    expect(html).toContain("TOPSIS");
-    expect(html).toContain("Global Multi-Dimensional Leaderboard");
-    expect(html).not.toContain('viewBox="0 0 880 560"');
+  test("LeaderboardPage renders standalone leaderboard cohorts, dimensions, and dual-theme navigation without embedding 3D canvases", () => {
+    const darkHtml = renderWithProviders(<LeaderboardPage initialSessionId={null} />, "dark");
+    expect(darkHtml).toContain("Cognitive Leaderboard");
+    expect(darkHtml).toContain("TOPSIS");
+    expect(darkHtml).toContain("Overall");
+    expect(darkHtml).toContain("Humans");
+    expect(darkHtml).toContain("AI Agents");
+    expect(darkHtml).toContain('role="radiogroup"');
+    expect(darkHtml).not.toContain('viewBox="0 0 880 560"');
+
+    const lightHtml = renderWithProviders(
+      <LeaderboardPage inAppLayout={true} initialSessionId={null} />,
+      "light"
+    );
+    expect(lightHtml).toContain("Cognitive Leaderboard");
+    expect(lightHtml).toContain("data-cohort=\"all\"");
+    expect(lightHtml).toContain("data-cohort=\"human\"");
+    expect(lightHtml).toContain("data-cohort=\"agent\"");
+    expect(lightHtml).not.toContain('viewBox="0 0 880 560"');
+  });
+
+  test("LeaderboardTable & LeaderboardPodium render true topsis_score on sub-dimension tabs and valid aria-sort / tablist semantics", () => {
+    const entries: LeaderboardEntry[] = [
+      {
+        rank: 1,
+        id: "agent-1",
+        name: "Claude 3.7 Sonnet",
+        subject_type: "LLM_AGENT",
+        cohort: "agent",
+        role_title: "The Grand Archmage",
+        quadrant_code: "Q1-CAL",
+        model_name: "claude-3-7-sonnet",
+        score: 0.91,
+        topsis_score: 92.34,
+        metrics: {
+          d_star: 0.91,
+          m_ratio: 1.24,
+          calibration_accuracy: 0.96,
+          brier_score: 0.04,
+          calibration_bias: 0.02,
+          ive: 0.62,
+          formal_score: 196,
+          composite_cognitive_score: 178.36,
+          ccs: 178.36,
+          eir: 22.47,
+          total_tokens: 14200,
+        },
+      },
+      {
+        rank: 2,
+        id: "human-1",
+        name: "Alex",
+        subject_type: "HUMAN",
+        cohort: "human",
+        role_title: "The Mystic Alchemist",
+        quadrant_code: "Q2-EVO",
+        score: 0.78,
+        topsis_score: 81.45,
+        metrics: {
+          d_star: 0.78,
+          m_ratio: 1.07,
+          calibration_accuracy: 0.9,
+          brier_score: 0.1,
+          calibration_bias: -0.04,
+          ive: 0.75,
+          formal_score: 150,
+          composite_cognitive_score: 117,
+          ccs: 117,
+          eir: 18.75,
+          total_duration_ms: 120000,
+        },
+      },
+    ];
+
+    const tableHtml = renderWithProviders(
+      <LeaderboardTable
+        entries={entries}
+        allCohortEntries={entries}
+        cohort="all"
+        onCohortChange={() => {}}
+        activeTab="reasoning"
+        onTabChange={() => {}}
+        targetSessionId="human-1"
+        searchQuery=""
+        onSearchQueryChange={() => {}}
+        archetypeFilter="ALL"
+        onArchetypeFilterChange={() => {}}
+        onOpenReport={() => {}}
+        onStartDuel={() => {}}
+        onStartAssessment={() => {}}
+      />,
+      "light"
+    );
+
+    // Secondary TOPSIS column must display true topsis_score (92.34 / 81.45), never d_star
+    expect(tableHtml).toContain("92.34");
+    expect(tableHtml).toContain("81.45");
+    // Accessible tablist and exactly one aria-sort header (never aria-sort="none")
+    expect(tableHtml).toContain('role="tablist"');
+    expect(tableHtml).toContain('aria-selected="true"');
+    expect((tableHtml.match(/aria-sort=/g) || []).length).toBe(1);
+    expect(tableHtml).not.toContain('aria-sort="none"');
+
+    const podiumHtml = renderWithProviders(
+      <LeaderboardPodium
+        entries={entries}
+        activeTab="reasoning"
+        targetSessionId="human-1"
+        onOpenReport={() => {}}
+        onStartDuel={() => {}}
+      />,
+      "dark"
+    );
+    expect(podiumHtml).toContain("Claude 3.7 Sonnet");
+    expect(podiumHtml).toContain("Alex");
+    expect(podiumHtml).toContain("0.91");
   });
 });

@@ -176,6 +176,11 @@ describe("Hono REST API Suite", () => {
     const res = await fetchApp("/api/leaderboard/overview");
     expect(res.status).toBe(200);
     const data = await res.json();
+    expect(data.cohort).toBe("all");
+    expect(data.cohort_counts).toBeDefined();
+    expect(typeof data.cohort_counts.all).toBe("number");
+    expect(typeof data.cohort_counts.human).toBe("number");
+    expect(typeof data.cohort_counts.agent).toBe("number");
     expect(Array.isArray(data.topsis_leaderboard)).toBe(true);
     expect(data.sub_leaderboards).toBeDefined();
     expect(Array.isArray(data.sub_leaderboards.reasoning)).toBe(true);
@@ -183,6 +188,22 @@ describe("Hono REST API Suite", () => {
     expect(Array.isArray(data.sub_leaderboards.calibration)).toBe(true);
     expect(Array.isArray(data.sub_leaderboards.game_utility)).toBe(true);
     expect(Array.isArray(data.sub_leaderboards.efficiency)).toBe(true);
+
+    const resHuman = await fetchApp("/api/leaderboard/overview?subject_type=human");
+    expect(resHuman.status).toBe(200);
+    const dataHuman = await resHuman.json();
+    expect(dataHuman.cohort).toBe("human");
+    expect(
+      dataHuman.topsis_leaderboard.every((entry: any) => entry.subject_type === "HUMAN")
+    ).toBe(true);
+
+    const resAgent = await fetchApp("/api/leaderboard/overview?subject_type=agent");
+    expect(resAgent.status).toBe(200);
+    const dataAgent = await resAgent.json();
+    expect(dataAgent.cohort).toBe("agent");
+    expect(
+      dataAgent.topsis_leaderboard.every((entry: any) => entry.subject_type !== "HUMAN")
+    ).toBe(true);
   });
 });
 
