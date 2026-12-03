@@ -1911,6 +1911,44 @@ export class SessionManager {
     return this.buildCohortScatterResponse(aggRows, sampledRows, currentSessionId, targetLocale, budget, usedSqlSampling, options);
   }
 
+  async getLeaderboardSubjectsAsync(
+    currentSessionId?: string,
+    locale?: SupportedLocale,
+    currentUserId?: string | null
+  ): Promise<SubjectDataPoint[]> {
+    const targetLocale = locale || getLocale();
+    const userIdParam = currentUserId || "";
+
+    try {
+      const sql = `
+        ${SessionManager.SESSION_WITH_META_SELECT}
+        WHERE (c.visibility IS NULL OR c.visibility != 'private' OR (? != '' AND c.user_id = ?))
+        ORDER BY c.created_at DESC
+        LIMIT 500
+      `;
+      const rows = (await this.storage.query(sql, [userIdParam, userIdParam])) || [];
+
+      if (currentSessionId && !rows.some((r: any) => r.id === currentSessionId)) {
+        const currentRows =
+          (await this.storage.query(SessionManager.SINGLE_SESSION_WITH_META_SQL, [currentSessionId])) || [];
+        const currentRow = currentRows[0];
+        if (currentRow) {
+          const isOwner = Boolean(currentUserId && currentRow.user_id === currentUserId);
+          if (currentRow.visibility !== "private" || isOwner) {
+            rows.unshift(currentRow);
+          }
+        }
+      }
+
+      return this.mapRowsToSubjects(rows, currentSessionId, targetLocale, true, currentUserId);
+    } catch {
+      const cohortFallback = await this.getCohortScatterDataAsync(currentSessionId, targetLocale, {
+        currentUserId: currentUserId || null,
+      });
+      return cohortFallback.subjects || [];
+    }
+  }
+
   private static readonly SINGLE_SESSION_WITH_META_SQL = `
     ${SessionManager.SESSION_WITH_META_SELECT}
     WHERE c.id = ?

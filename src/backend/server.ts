@@ -26,7 +26,11 @@ import { runWithLocale, normalizeLocale, DEFAULT_LOCALE, type SupportedLocale } 
 import { getMythicArchetype } from "../frontend/components/share/mythicArchetypes";
 import { getArcaneArchetype } from "../frontend/components/share/arcaneArchetypes";
 import { getArchetypeDefinition } from "./archetype_matrix";
-import { generateLeaderboardOverview, subjectDataPointToLeaderboardInput } from "./leaderboard";
+import {
+  generateLeaderboardOverview,
+  normalizeLeaderboardCohort,
+  subjectDataPointToLeaderboardInput,
+} from "./leaderboard";
 import { computeDuelComparison } from "./duel_engine";
 
 export type CloudflareBindings = {
@@ -713,11 +717,14 @@ app.get("/api/cohort/scatter", async (c) => {
 // 8.1 Multi-Dimensional Leaderboard & TOPSIS Overview (ADR 0003 / Spec v2.3)
 app.get("/api/leaderboard/overview", async (c) => {
   const currentSessionId = c.req.query("current_session_id");
+  const cohortParam = c.req.query("subject_type") || c.req.query("cohort");
+  const cohort = normalizeLeaderboardCohort(cohortParam);
   const locale = c.get("locale");
+  const user = c.get("user");
   const sm = getSessionManagerForContext(c);
-  const cohortData = await sm.getCohortScatterDataAsync(currentSessionId, locale);
-  const inputs = (cohortData.subjects || []).map(subjectDataPointToLeaderboardInput);
-  const overview = generateLeaderboardOverview(inputs);
+  const subjects = await sm.getLeaderboardSubjectsAsync(currentSessionId, locale, user?.id || null);
+  const inputs = subjects.map(subjectDataPointToLeaderboardInput);
+  const overview = generateLeaderboardOverview(inputs, { cohort });
   return c.json(overview);
 });
 

@@ -1,74 +1,109 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Trophy, Sparkles, Compass } from "lucide-react";
-import { Banner } from "@astryxdesign/core/Banner";
-import { Button } from "@astryxdesign/core/Button";
-import { Heading } from "@astryxdesign/core/Heading";
-import { HStack } from "@astryxdesign/core/HStack";
-import { Icon } from "@astryxdesign/core/Icon";
-import { List, ListItem } from "@astryxdesign/core/List";
-import { Section } from "@astryxdesign/core/Section";
-import { SegmentedControl, SegmentedControlItem } from "@astryxdesign/core/SegmentedControl";
+import { Compass, RefreshCw, Sparkles, AlertTriangle } from "lucide-react";
 import { Spinner } from "@astryxdesign/core/Spinner";
-import { Text } from "@astryxdesign/core/Text";
-import { VStack } from "@astryxdesign/core/VStack";
 import { useLocale } from "../contexts/LocaleContext";
 import { useUser } from "../contexts/UserContext";
 import { CognitiveNeighborhoodPanel } from "../components/analytics/CognitiveNeighborhoodPanel";
 import { useCognitiveNeighborhood } from "../hooks/useCognitiveNeighborhood";
-import { getOctantSectorConfigs } from "../constants/adminConstants";
 import { getLastCompletedSession } from "../utils/sessionRoute";
-import type {
-  LeaderboardEntry,
-  LeaderboardOverviewResponse,
-  TOPSISLeaderboardEntry,
+import { AmbientManifoldBackdrop } from "../components/aesthetic/AmbientManifoldBackdrop";
+import { LeaderboardHeroHeader } from "../components/leaderboard/LeaderboardHeroHeader";
+import { LeaderboardPodium } from "../components/leaderboard/LeaderboardPodium";
+import { LeaderboardTable } from "../components/leaderboard/LeaderboardTable";
+import {
+  sanitizeTabFromQuery,
+  type LeaderboardTab,
+} from "../components/leaderboard/leaderboardConfig";
+import {
+  normalizeLeaderboardCohort,
+  type LeaderboardCohort,
+  type LeaderboardCohortSummary,
+  type LeaderboardEntry,
+  type LeaderboardOverviewResponse,
+  type TOPSISLeaderboardEntry,
 } from "../../backend/leaderboard";
 
 interface LeaderboardPageProps {
+  inAppLayout?: boolean;
   onNavigate?: (path: string) => void;
   initialSessionId?: string | null;
 }
 
-type LeaderboardTab =
-  | "topsis"
-  | "reasoning"
-  | "metacognition"
-  | "calibration"
-  | "game_utility"
-  | "efficiency";
+function getLocationSearch(): string {
+  if (typeof window === "undefined" || !window.location) return "";
+  return window.location.search || "";
+}
+
+function getLocationPathname(): string {
+  if (typeof window === "undefined" || !window.location) return "";
+  return window.location.pathname || "";
+}
 
 function resolveTargetSessionIdFromLocation(): string | null {
-  if (typeof window === "undefined") return null;
-  const params = new URLSearchParams(window.location.search || "");
-  const fromQuery = params.get("session_id") || params.get("id");
-  if (fromQuery && fromQuery.trim()) return fromQuery.trim();
+  const search = getLocationSearch();
+  if (search) {
+    const params = new URLSearchParams(search);
+    const fromQuery = params.get("session_id") || params.get("id");
+    if (fromQuery && fromQuery.trim()) return fromQuery.trim();
+  }
 
-  const match = window.location.pathname.match(/^\/leaderboard\/([^/?#]+)/);
-  if (match && match[1]) return decodeURIComponent(match[1]);
+  const pathname = getLocationPathname();
+  if (pathname) {
+    const match = pathname.match(/^\/leaderboard\/([^/?#]+)/);
+    if (match && match[1]) return decodeURIComponent(match[1]);
+  }
 
   return getLastCompletedSession()?.sessionId || null;
 }
 
+function resolveInitialCohortFromLocation(): LeaderboardCohort {
+  const search = getLocationSearch();
+  if (!search) return "all";
+  const params = new URLSearchParams(search);
+  return normalizeLeaderboardCohort(params.get("cohort") || params.get("subject_type"));
+}
+
+function resolveInitialTabFromLocation(): LeaderboardTab {
+  const search = getLocationSearch();
+  if (!search) return "topsis";
+  const params = new URLSearchParams(search);
+  return sanitizeTabFromQuery(params.get("dim") || params.get("tab"));
+}
+
 export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
+  inAppLayout = false,
   onNavigate,
   initialSessionId,
 }) => {
   const { locale } = useLocale();
   const { user } = useUser();
   const isEn = String(locale).toLowerCase().startsWith("en");
-  const octantConfigs = getOctantSectorConfigs(locale);
 
   const [targetSessionId, setTargetSessionId] = useState<string | null>(() =>
-    initialSessionId !== undefined ? initialSessionId : resolveTargetSessionIdFromLocation()
+    initialSessionId !== undefined
+      ? initialSessionId
+      : resolveTargetSessionIdFromLocation()
   );
-  const [activeTab, setActiveTab] = useState<LeaderboardTab>("topsis");
-  const [overview, setOverview] = useState<LeaderboardOverviewResponse | null>(null);
+  const [cohort, setCohort] = useState<LeaderboardCohort>(() =>
+    resolveInitialCohortFromLocation()
+  );
+  const [activeTab, setActiveTab] = useState<LeaderboardTab>(() =>
+    resolveInitialTabFromLocation()
+  );
+  const [searchQuery, setSearchQuery] = useState("");
+  const [archetypeFilter, setArchetypeFilter] = useState("ALL");
+
+  const [overviewCache, setOverviewCache] = useState<
+    Partial<Record<LeaderboardCohort, LeaderboardOverviewResponse>>
+  >({});
   const [overviewLoading, setOverviewLoading] = useState(true);
   const [overviewError, setOverviewError] = useState<string | null>(null);
+  const [retryCounter, setRetryCounter] = useState(0);
 
   const navigate = (path: string) => {
     if (onNavigate) {
       onNavigate(path);
-    } else if (typeof window !== "undefined") {
+    } else if (typeof window !== "undefined" && window.history?.pushState) {
       window.history.pushState({}, "", path);
       window.dispatchEvent(new PopStateEvent("popstate"));
     }
@@ -110,13 +145,59 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
     };
   }, [initialSessionId, user, locale]);
 
-  // Fetch TOPSIS & 5-dimension global leaderboard overview
+  // Clear per-cohort cache when locale or targetSessionId changes
+  useEffect(() => {
+    setOverviewCache({});
+  }, [locale, targetSessionId]);
+
+  // Sync cohort & dimension state back into URL query params cleanly
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !window.location ||
+      !window.history?.replaceState
+    ) {
+      return;
+    }
+    const pathname = window.location.pathname || "/leaderboard";
+    if (!pathname.startsWith("/leaderboard")) return;
+    const params = new URLSearchParams(window.location.search || "");
+    if (cohort === "all") {
+      params.delete("cohort");
+      params.delete("subject_type");
+    } else {
+      params.set("cohort", cohort);
+      params.delete("subject_type");
+    }
+    if (activeTab === "topsis") {
+      params.delete("dim");
+      params.delete("tab");
+    } else {
+      params.set("dim", activeTab);
+      params.delete("tab");
+    }
+    const qs = params.toString();
+    const nextUrl = qs ? `${pathname}?${qs}` : pathname;
+    if (window.location.pathname + window.location.search !== nextUrl) {
+      window.history.replaceState({}, "", nextUrl);
+    }
+  }, [cohort, activeTab]);
+
+  // Fetch active cohort overview from /api/leaderboard/overview
   useEffect(() => {
     let cancelled = false;
-    setOverviewLoading(true);
+    const cached = overviewCache[cohort];
+    if (cached && retryCounter === 0) {
+      setOverviewLoading(false);
+    } else {
+      setOverviewLoading(true);
+    }
     setOverviewError(null);
 
-    const query = new URLSearchParams({ lang: locale });
+    const query = new URLSearchParams({
+      lang: locale,
+      subject_type: cohort,
+    });
     if (targetSessionId) query.set("current_session_id", targetSessionId);
 
     fetch(`/api/leaderboard/overview?${query.toString()}`, {
@@ -129,10 +210,17 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
         return (await res.json()) as LeaderboardOverviewResponse;
       })
       .then((data) => {
-        if (!cancelled) setOverview(data);
+        if (!cancelled) {
+          setOverviewCache((prev) => ({
+            ...prev,
+            [cohort]: data,
+          }));
+        }
       })
       .catch((err: any) => {
-        if (!cancelled) setOverviewError(err?.message || "Failed to load leaderboard");
+        if (!cancelled) {
+          setOverviewError(err?.message || "Failed to load leaderboard");
+        }
       })
       .finally(() => {
         if (!cancelled) setOverviewLoading(false);
@@ -141,187 +229,224 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [targetSessionId, locale]);
+  }, [cohort, targetSessionId, locale, retryCounter]);
+
+  // Preload 'all' cohort in background when landing directly on human/agent for cross-cohort benchmark
+  useEffect(() => {
+    if (cohort === "all" || overviewCache.all) return;
+    let cancelled = false;
+    const query = new URLSearchParams({
+      lang: locale,
+      subject_type: "all",
+    });
+    if (targetSessionId) query.set("current_session_id", targetSessionId);
+
+    fetch(`/api/leaderboard/overview?${query.toString()}`, {
+      headers: { "Accept-Language": locale },
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: LeaderboardOverviewResponse | null) => {
+        if (!cancelled && data) {
+          setOverviewCache((prev) => ({ ...prev, all: data }));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [cohort, overviewCache.all, targetSessionId, locale]);
 
   const neighborhood = useCognitiveNeighborhood(targetSessionId, locale);
 
-  const activeEntries = useMemo<Array<LeaderboardEntry | TOPSISLeaderboardEntry>>(() => {
-    if (!overview) return [];
-    if (activeTab === "topsis") return overview.topsis_leaderboard || [];
-    return overview.sub_leaderboards?.[activeTab] || [];
-  }, [overview, activeTab]);
+  const activeOverview = overviewCache[cohort] || null;
+  const allOverview = overviewCache.all || activeOverview;
 
-  const tabSpecs: Array<{ key: LeaderboardTab; labelEn: string; labelZh: string }> = [
-    { key: "topsis", labelEn: "TOPSIS", labelZh: "TOPSIS 综合" },
-    { key: "reasoning", labelEn: "D* Depth", labelZh: "推理深度" },
-    { key: "metacognition", labelEn: "M_ratio", labelZh: "元认知" },
-    { key: "calibration", labelEn: "Calibration", labelZh: "校准精度" },
-    { key: "game_utility", labelEn: "Utility", labelZh: "博弈战绩" },
-    { key: "efficiency", labelEn: "Efficiency", labelZh: "认知能效" },
-  ];
-
-  const formatEntryScore = (entry: LeaderboardEntry | TOPSISLeaderboardEntry): string => {
-    if (activeTab === "topsis") {
-      const tScore = (entry as TOPSISLeaderboardEntry).topsis_score ?? entry.score;
-      return `TOPSIS ${tScore.toFixed(2)}`;
-    }
-    if (activeTab === "reasoning") return `D* ${(entry.metrics?.d_star ?? entry.score).toFixed(2)}`;
-    if (activeTab === "metacognition") return `M ${(entry.metrics?.m_ratio ?? entry.score).toFixed(2)}`;
-    if (activeTab === "calibration") return `Cal ${(entry.metrics?.calibration_accuracy ?? entry.score).toFixed(2)}`;
-    if (activeTab === "game_utility") return `${Math.round(entry.metrics?.formal_score ?? entry.score)} pts`;
-    return `EIR ${(entry.metrics?.eir ?? entry.score).toFixed(2)}`;
+  const extractTabEntries = (
+    ov: LeaderboardOverviewResponse | null,
+    tab: LeaderboardTab
+  ): Array<LeaderboardEntry | TOPSISLeaderboardEntry> => {
+    if (!ov) return [];
+    if (tab === "topsis") return ov.topsis_leaderboard || [];
+    return ov.sub_leaderboards?.[tab] || [];
   };
 
+  const activeEntries = useMemo(
+    () => extractTabEntries(activeOverview, activeTab),
+    [activeOverview, activeTab]
+  );
+
+  const allCohortEntries = useMemo(
+    () => extractTabEntries(allOverview, activeTab),
+    [allOverview, activeTab]
+  );
+
+  const cohortCounts: LeaderboardCohortSummary = useMemo(() => {
+    if (activeOverview?.cohort_counts) return activeOverview.cohort_counts;
+    if (allOverview?.cohort_counts) return allOverview.cohort_counts;
+    const total = activeEntries.length;
+    const humans = activeEntries.filter(
+      (e) => String(e.subject_type || "HUMAN").toUpperCase() === "HUMAN"
+    ).length;
+    return {
+      all: total,
+      human: humans,
+      agent: Math.max(0, total - humans),
+    };
+  }, [activeOverview, allOverview, activeEntries]);
+
+  const hasActiveFilters =
+    searchQuery.trim().length > 0 || archetypeFilter !== "ALL";
+
   return (
-    <VStack maxWidth={1024} paddingInline={4} paddingBlock={6} gap={6} width="100%">
-      <HStack justify="between" align="center" wrap="wrap" gap={3} width="100%">
-        <HStack gap={3} align="center">
-          <Icon icon={Trophy} size="lg" color="accent" />
-          <VStack gap={0.5}>
-            <Heading level={2}>
-              {isEn ? "Cognitive Leaderboard & Neighborhood" : "多维认知排行榜与 4D 邻域"}
-            </Heading>
-            <Text type="supporting" color="secondary">
-              {isEn
-                ? "Standalone ranking across TOPSIS composite scores, 5 psychometric dimensions, and your 4D KNN peers"
-                : "独立全局排行榜：TOPSIS 综合排名、五大心理测量子榜与个人 4D 认知邻域百分位"}
-            </Text>
-          </VStack>
-        </HStack>
+    <div className="relative min-h-screen min-h-dvh bg-[#FFFDF8] dark:bg-[#08080C] text-stone-900 dark:text-white font-sans selection:bg-[#FBBF24] dark:selection:bg-[#CCFF00] selection:text-stone-950 dark:selection:text-[#08080C] pb-[max(2rem,env(safe-area-inset-bottom))]">
+      <AmbientManifoldBackdrop intensity="subtle" />
 
-        <HStack gap={2} wrap="wrap">
-          {!user && (
-            <Button
-              size="md"
-              variant="secondary"
-              icon={<Icon icon={ArrowLeft} size="sm" />}
-              label={isEn ? "Back Home" : "返回首页"}
-              onClick={() => navigate("/")}
-            />
-          )}
-          <Button
-            size="md"
-            variant="primary"
-            icon={<Icon icon={Sparkles} size="sm" />}
-            label={isEn ? "Start Assessment" : "开启新评测"}
-            onClick={() => navigate("/test")}
-          />
-        </HStack>
-      </HStack>
-
-      {/* 1. Personal Percentile Ranks & 4D KNN Neighborhood */}
-      {targetSessionId ? (
-        <CognitiveNeighborhoodPanel
-          data={neighborhood.data}
-          loading={neighborhood.loading}
-          error={neighborhood.error}
-          scope={neighborhood.scope}
-          canUseFriendsScope={Boolean(user)}
-          onScopeChange={neighborhood.setScope}
-          onOpenReport={(peerSessionId) => navigate(`/report/${peerSessionId}`)}
+      <div className="relative z-10">
+        <LeaderboardHeroHeader
+          inAppLayout={inAppLayout}
+          cohort={cohort}
+          onCohortChange={setCohort}
+          cohortCounts={cohortCounts}
+          activeTab={activeTab}
+          activeEntries={activeEntries}
+          onNavigate={navigate}
         />
-      ) : (
-        <Banner
-          status="info"
-          title={isEn ? "Personal percentile & 4D peers not linked yet" : "尚未绑定个人评测样本"}
-          description={
-            isEn
-              ? "Complete an assessment or open the leaderboard from any report to compute your personal percentile ranks and 15 closest 4D peers."
-              : "完成一次评测或从任意评测报告进入排行榜，即可查看你的四维指标百分位与 15 位最近认知同伴。"
-          }
-          icon={<Icon icon={Compass} size="md" />}
-        />
-      )}
 
-      {/* 2. Global Multi-Dimensional TOPSIS & Sub-Leaderboards */}
-      <Section variant="section" padding={4}>
-        <VStack gap={4} width="100%">
-          <VStack gap={1}>
-            <Heading level={3}>
-              {isEn ? "Global Multi-Dimensional Leaderboard" : "全域多维认知排行榜"}
-            </Heading>
-            <Text type="supporting" color="secondary">
-              {isEn
-                ? "Switch between TOPSIS composite ranking and five orthogonal psychometric dimensions"
-                : "切换查看 TOPSIS 综合评分榜及五个正交心理测量子榜单"}
-            </Text>
-          </VStack>
-
-          <SegmentedControl
-            label={isEn ? "Leaderboard Dimension" : "排行榜维度"}
-            size="md"
-            value={activeTab}
-            onChange={(val) => setActiveTab(val as LeaderboardTab)}
-          >
-            {tabSpecs.map((tab) => (
-              <SegmentedControlItem
-                key={tab.key}
-                value={tab.key}
-                label={isEn ? tab.labelEn : tab.labelZh}
-              />
-            ))}
-          </SegmentedControl>
-
+        <main className="w-full max-w-6xl mx-auto px-4 sm:px-8 py-6 sm:py-8 space-y-6 sm:space-y-8">
+          {/* Error Banner */}
           {overviewError && (
-            <Banner
-              status="warning"
-              title={isEn ? "Leaderboard unavailable" : "排行榜加载失败"}
-              description={overviewError}
-            />
+            <div className="p-4 rounded-2xl bg-rose-50 dark:bg-rose-950/30 border-2 border-stone-900 dark:border-rose-400 shadow-[0_3px_0_#1c1917] dark:shadow-[3px_3px_0px_#FF3366] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs">
+                <AlertTriangle className="w-5 h-5 text-rose-700 dark:text-rose-400 shrink-0" />
+                <div>
+                  <div className="font-black text-rose-950 dark:text-rose-300">
+                    {isEn ? "Leaderboard unavailable" : "排行榜加载失败"}
+                  </div>
+                  <div className="text-rose-800 dark:text-rose-200 font-medium">
+                    {overviewError}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRetryCounter((n) => n + 1)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white dark:bg-[#08080C] border-2 border-stone-900 dark:border-rose-400 text-xs font-black text-stone-950 dark:text-white cursor-pointer self-start sm:self-auto"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isEn ? "Retry" : "重新加载"}</span>
+              </button>
+            </div>
           )}
 
-          {overviewLoading && !overview ? (
-            <HStack gap={2} align="center" justify="center" padding={6}>
-              <Spinner />
-              <Text type="supporting" color="secondary">
-                {isEn ? "Loading leaderboard standings..." : "正在加载多维榜单..."}
-              </Text>
-            </HStack>
-          ) : activeEntries.length > 0 ? (
-            <List density="balanced" hasDividers header={
-              <Text type="label" weight="semibold">
-                {isEn
-                  ? `Top Ranked Subjects (${activeEntries.length})`
-                  : `榜单排名 (共 ${activeEntries.length} 位)`}
-              </Text>
-            }>
-              {activeEntries.slice(0, 30).map((entry) => {
-                const octConf = octantConfigs[entry.quadrant_code || "Q1-CAL"];
-                return (
-                  <ListItem
-                    key={`${activeTab}-${entry.id}`}
-                    itemKey={entry.id}
-                    isSelected={entry.id === targetSessionId}
-                    onClick={() => navigate(`/report/${entry.id}`)}
-                    startContent={
-                      <Text type="code" weight="bold" hasTabularNumbers>
-                        {`#${entry.rank}`}
-                      </Text>
-                    }
-                    label={entry.name}
-                    description={`${octConf?.name || entry.quadrant_code} · ${entry.role_title || entry.quadrant_code} · ${entry.subject_type}`}
-                    endContent={
-                      <Text type="code" size="xsm" hasTabularNumbers>
-                        {formatEntryScore(entry)}
-                      </Text>
-                    }
-                  />
-                );
-              })}
-            </List>
+          {/* Loading Skeleton */}
+          {overviewLoading && !activeOverview ? (
+            <div className="space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {[1, 2, 3].map((slot) => (
+                  <div
+                    key={slot}
+                    className="h-52 rounded-[26px] bg-white/80 dark:bg-[#0E0E16] border-2 border-stone-900/15 dark:border-white/15 p-5 animate-pulse flex flex-col justify-between"
+                  >
+                    <div className="h-5 w-28 rounded-lg bg-stone-200 dark:bg-white/10" />
+                    <div className="flex items-center gap-3">
+                      <div className="w-14 h-14 rounded-2xl bg-stone-200 dark:bg-white/10" />
+                      <div className="space-y-2 flex-1">
+                        <div className="h-4 w-3/4 rounded bg-stone-200 dark:bg-white/10" />
+                        <div className="h-3 w-1/2 rounded bg-stone-200 dark:bg-white/10" />
+                      </div>
+                    </div>
+                    <div className="h-10 w-full rounded-xl bg-stone-200 dark:bg-white/10" />
+                  </div>
+                ))}
+              </div>
+
+              <div className="rounded-[28px] bg-white dark:bg-[#0E0E16] border-2 border-stone-900/20 dark:border-white/15 p-6 flex items-center justify-center gap-3">
+                <Spinner size="sm" />
+                <span className="text-xs font-bold text-stone-600 dark:text-slate-300">
+                  {isEn ? "Loading leaderboard standings..." : "正在加载多维榜单数据..."}
+                </span>
+              </div>
+            </div>
           ) : (
-            <Banner
-              status="info"
-              title={isEn ? "No leaderboard entries yet" : "暂无公开上榜记录"}
-              description={
-                isEn
-                  ? "Public or anonymous completed assessments will appear here."
-                  : "完成非私密评测后将自动进入全域认知排行榜。"
-              }
-            />
+            <>
+              {/* Top 3 Hero Podium (hidden while filtering so filtered rows stay immediate) */}
+              {!hasActiveFilters && activeEntries.length > 0 && (
+                <LeaderboardPodium
+                  entries={activeEntries}
+                  activeTab={activeTab}
+                  targetSessionId={targetSessionId}
+                  onOpenReport={(sid) => navigate(`/report/${sid}`)}
+                  onStartDuel={(idA, idB) =>
+                    navigate(`/duel/${encodeURIComponent(idA)}/${encodeURIComponent(idB)}`)
+                  }
+                />
+              )}
+
+              {/* Multi-Dimensional Sortable Table & Filters */}
+              <LeaderboardTable
+                entries={activeEntries}
+                allCohortEntries={allCohortEntries}
+                cohort={cohort}
+                onCohortChange={setCohort}
+                activeTab={activeTab}
+                onTabChange={setActiveTab}
+                targetSessionId={targetSessionId}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                archetypeFilter={archetypeFilter}
+                onArchetypeFilterChange={setArchetypeFilter}
+                onOpenReport={(sid) => navigate(`/report/${sid}`)}
+                onStartDuel={(idA, idB) =>
+                  navigate(`/duel/${encodeURIComponent(idA)}/${encodeURIComponent(idB)}`)
+                }
+                onStartAssessment={() => navigate("/test")}
+              />
+            </>
           )}
-        </VStack>
-      </Section>
-    </VStack>
+
+          {/* Personal Percentile Ranks & 4D KNN Neighborhood */}
+          {targetSessionId ? (
+            <CognitiveNeighborhoodPanel
+              data={neighborhood.data}
+              loading={neighborhood.loading}
+              error={neighborhood.error}
+              scope={neighborhood.scope}
+              canUseFriendsScope={Boolean(user)}
+              onScopeChange={neighborhood.setScope}
+              onOpenReport={(peerSessionId) => navigate(`/report/${peerSessionId}`)}
+            />
+          ) : (
+            <section className="rounded-[28px] bg-[#FFFBEB] dark:bg-[#0E0E16] border-2 border-stone-900 dark:border-white/20 shadow-[0_5px_0_#1c1917] dark:shadow-[4px_4px_0px_#CCFF00] p-5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-[#FBBF24] dark:bg-[#12121C] border-2 border-stone-900 dark:border-[#CCFF00] flex items-center justify-center shrink-0">
+                  <Compass className="w-5 h-5 text-stone-950 dark:text-[#CCFF00]" />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="text-sm font-black text-stone-950 dark:text-white">
+                    {isEn
+                      ? "Personal percentile & 4D peers not linked yet"
+                      : "尚未绑定个人评测样本"}
+                  </div>
+                  <p className="text-xs text-stone-700 dark:text-slate-300 font-medium leading-relaxed">
+                    {isEn
+                      ? "Complete an assessment or open the leaderboard from any report to compute your personal percentile ranks and 15 closest 4D peers."
+                      : "完成一次评测或从任意评测报告进入排行榜，即可解锁你的四维指标百分位、榜单定位与 15 位最近认知同伴。"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate("/test")}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-4 py-2 rounded-xl bg-[#FBBF24] hover:bg-[#F59E0B] dark:bg-[#CCFF00] dark:hover:brightness-110 text-stone-950 dark:text-[#08080C] text-xs font-black border-2 border-stone-900 dark:border-black shadow-[0_2px_0_#1c1917] dark:shadow-none cursor-pointer shrink-0"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{isEn ? "Take Assessment" : "立即开启评测"}</span>
+              </button>
+            </section>
+          )}
+        </main>
+      </div>
+    </div>
   );
 };

@@ -17,6 +17,36 @@ import { SubjectDataPoint } from "./models";
 import { getArchetypeDefinition } from "./archetype_matrix";
 import type { SupportedLocale } from "../i18n";
 
+export type LeaderboardCohort = "all" | "human" | "agent";
+
+export interface LeaderboardCohortSummary {
+  all: number;
+  human: number;
+  agent: number;
+}
+
+export function classifySubjectCohort(subjectType?: string | null): "human" | "agent" {
+  return String(subjectType || "HUMAN").trim().toUpperCase() === "HUMAN" ? "human" : "agent";
+}
+
+export function normalizeLeaderboardCohort(raw?: string | null): LeaderboardCohort {
+  const val = String(raw || "all").trim().toLowerCase();
+  if (val === "human" || val === "humans") return "human";
+  if (val === "agent" || val === "agents" || val === "llm_agent" || val === "mock_agent" || val === "ai") {
+    return "agent";
+  }
+  return "all";
+}
+
+export function filterSubjectsByCohort(
+  subjects: LeaderboardSubjectInput[],
+  cohort: LeaderboardCohort
+): LeaderboardSubjectInput[] {
+  if (!subjects || subjects.length === 0) return [];
+  if (cohort === "all") return subjects;
+  return subjects.filter((s) => classifySubjectCohort(s.subject_type) === cohort);
+}
+
 export interface LeaderboardSubjectInput {
   id: string;
   name: string;
@@ -24,6 +54,16 @@ export interface LeaderboardSubjectInput {
   locale?: string;
   quadrant_code: string;
   role_title?: string;
+  avatar_url?: string | null;
+  created_at?: string;
+  model_name?: string;
+  thinking_effort?: string;
+  evaluation_mode?: string;
+  first_order_accuracy?: number;
+  d_prime?: number;
+  is_current?: boolean;
+  is_self?: boolean;
+  visibility?: string;
   d_star: number;
   m_ratio: number;
   brier_score: number;
@@ -52,6 +92,8 @@ export interface LeaderboardMetrics {
   composite_cognitive_score: number;
   ccs: number;
   eir: number;
+  first_order_accuracy?: number;
+  d_prime?: number;
   total_duration_ms?: number;
   total_tokens?: number;
 }
@@ -61,9 +103,17 @@ export interface LeaderboardEntry {
   id: string;
   name: string;
   subject_type: string;
+  cohort?: "human" | "agent";
   role_title: string;
   quadrant_code: string;
+  avatar_url?: string | null;
+  created_at?: string;
+  model_name?: string;
+  thinking_effort?: string;
+  is_current?: boolean;
+  is_self?: boolean;
   score: number;
+  topsis_score?: number;
   metrics: LeaderboardMetrics;
 }
 
@@ -72,6 +122,9 @@ export interface TOPSISLeaderboardEntry extends LeaderboardEntry {
 }
 
 export interface LeaderboardOverviewResponse {
+  cohort?: LeaderboardCohort;
+  total_evaluated?: number;
+  cohort_counts?: LeaderboardCohortSummary;
   topsis_leaderboard: TOPSISLeaderboardEntry[];
   sub_leaderboards: {
     reasoning: LeaderboardEntry[];
@@ -131,8 +184,27 @@ function buildLeaderboardMetrics(s: LeaderboardSubjectInput): LeaderboardMetrics
     composite_cognitive_score: ccs,
     ccs,
     eir,
+    first_order_accuracy: s.first_order_accuracy,
+    d_prime: s.d_prime,
     total_duration_ms: s.total_duration_ms,
     total_tokens: s.token_usage?.total_tokens,
+  };
+}
+
+function buildEntryIdentityFields(s: LeaderboardSubjectInput) {
+  return {
+    id: s.id,
+    name: s.name,
+    subject_type: s.subject_type,
+    cohort: classifySubjectCohort(s.subject_type),
+    role_title: resolveRoleTitle(s),
+    quadrant_code: s.quadrant_code || "Q1-CAL",
+    avatar_url: s.avatar_url ?? null,
+    created_at: s.created_at,
+    model_name: s.model_name,
+    thinking_effort: s.thinking_effort,
+    is_current: s.is_current,
+    is_self: s.is_self,
   };
 }
 
@@ -233,11 +305,7 @@ export function computeTOPSIS(subjects: LeaderboardSubjectInput[]): TOPSISLeader
     const metrics = buildLeaderboardMetrics(s);
     return {
       rank: idx + 1,
-      id: s.id,
-      name: s.name,
-      subject_type: s.subject_type,
-      role_title: resolveRoleTitle(s),
-      quadrant_code: s.quadrant_code || "Q1-CAL",
+      ...buildEntryIdentityFields(s),
       score: item.topsisScore,
       topsis_score: item.topsisScore,
       metrics,
@@ -250,9 +318,34 @@ export function computeTOPSIS(subjects: LeaderboardSubjectInput[]): TOPSISLeader
  *   - Unified TOPSIS Ranking
  *   - 5 Orthogonal Sub-Dimension Leaderboards
  */
-export function generateLeaderboardOverview(subjects: LeaderboardSubjectInput[]): LeaderboardOverviewResponse {
-  if (!subjects || subjects.length === 0) {
+export function generateLeaderboardOverview(
+  subjects: LeaderboardSubjectInput[],
+  options?: { cohort?: LeaderboardCohort }
+): LeaderboardOverviewResponse {
+  const cohort = normalizeLeaderboardCohort(options?.cohort);
+  const allSubjects = subjects || [];
+  let humanCount = 0;
+  let agentCount = 0;
+  for (const sub of allSubjects) {
+    if (classifySubjectCohort(sub.subject_type) === "human") {
+      humanCount += 1;
+    } else {
+      agentCount += 1;
+    }
+  }
+  const cohortCounts: LeaderboardCohortSummary = {
+    all: allSubjects.length,
+    human: humanCount,
+    agent: agentCount,
+  };
+
+  const filteredSubjects = filterSubjectsByCohort(allSubjects, cohort);
+
+  if (filteredSubjects.length === 0) {
     return {
+      cohort,
+      total_evaluated: 0,
+      cohort_counts: cohortCounts,
       topsis_leaderboard: [],
       sub_leaderboards: {
         reasoning: [],
@@ -264,7 +357,10 @@ export function generateLeaderboardOverview(subjects: LeaderboardSubjectInput[])
     };
   }
 
-  const topsisLeaderboard = computeTOPSIS(subjects);
+  const topsisLeaderboard = computeTOPSIS(filteredSubjects);
+  const topsisById = new Map<string, number>(
+    topsisLeaderboard.map((entry) => [entry.id, entry.topsis_score])
+  );
 
   // Helper to format an entry for a specific metric
   const formatEntries = (
@@ -277,40 +373,40 @@ export function generateLeaderboardOverview(subjects: LeaderboardSubjectInput[])
 
       return {
         rank: idx + 1,
-        id: s.id,
-        name: s.name,
-        subject_type: s.subject_type,
-        role_title: resolveRoleTitle(s),
-        quadrant_code: s.quadrant_code || "Q1-CAL",
+        ...buildEntryIdentityFields(s),
         score: primaryScore,
+        topsis_score: topsisById.get(s.id),
         metrics,
       };
     });
   };
 
   // 1. Reasoning Sub-Dimension (D* desc)
-  const reasoningSorted = [...subjects].sort((a, b) => (b.d_star ?? 0) - (a.d_star ?? 0));
+  const reasoningSorted = [...filteredSubjects].sort((a, b) => (b.d_star ?? 0) - (a.d_star ?? 0));
   const reasoningLeaderboard = formatEntries(reasoningSorted, (s) => s.d_star ?? 0);
 
   // 2. Metacognition Sub-Dimension (M_ratio desc)
-  const metacognitionSorted = [...subjects].sort((a, b) => (b.m_ratio ?? 0) - (a.m_ratio ?? 0));
+  const metacognitionSorted = [...filteredSubjects].sort((a, b) => (b.m_ratio ?? 0) - (a.m_ratio ?? 0));
   const metacognitionLeaderboard = formatEntries(metacognitionSorted, (s) => s.m_ratio ?? 0);
 
   // 3. Calibration Accuracy Sub-Dimension (1 - Brier Score desc)
-  const calibrationSorted = [...subjects].sort(
+  const calibrationSorted = [...filteredSubjects].sort(
     (a, b) => (a.brier_score ?? 0.20) - (b.brier_score ?? 0.20)
   );
   const calibrationLeaderboard = formatEntries(calibrationSorted, (s) => 1.0 - (s.brier_score ?? 0.20));
 
   // 4. Game Utility Payoff (Formal Score desc)
-  const gameUtilitySorted = [...subjects].sort((a, b) => (b.formal_score ?? 0) - (a.formal_score ?? 0));
+  const gameUtilitySorted = [...filteredSubjects].sort((a, b) => (b.formal_score ?? 0) - (a.formal_score ?? 0));
   const gameUtilityLeaderboard = formatEntries(gameUtilitySorted, (s) => s.formal_score ?? 0);
 
   // 5. Energy Efficiency (EIR desc)
-  const efficiencySorted = [...subjects].sort((a, b) => computeEIR(b) - computeEIR(a));
+  const efficiencySorted = [...filteredSubjects].sort((a, b) => computeEIR(b) - computeEIR(a));
   const efficiencyLeaderboard = formatEntries(efficiencySorted, (s) => computeEIR(s));
 
   return {
+    cohort,
+    total_evaluated: filteredSubjects.length,
+    cohort_counts: cohortCounts,
     topsis_leaderboard: topsisLeaderboard,
     sub_leaderboards: {
       reasoning: reasoningLeaderboard,
@@ -337,6 +433,16 @@ export function subjectDataPointToLeaderboardInput(sub: SubjectDataPoint): Leade
     locale: sub.locale,
     quadrant_code: sub.quadrant_code || "Q1-CAL",
     role_title: sub.role_title,
+    avatar_url: sub.avatar_url ?? null,
+    created_at: sub.created_at,
+    model_name: sub.agent_metadata?.model_name,
+    thinking_effort: sub.agent_metadata?.thinking_effort,
+    evaluation_mode: sub.agent_metadata?.evaluation_mode,
+    first_order_accuracy: sub.first_order_accuracy ?? sub.metrics?.first_order_accuracy,
+    d_prime: sub.d_prime ?? sub.metrics?.d_prime,
+    is_current: sub.is_current,
+    is_self: sub.is_self,
+    visibility: sub.visibility,
     d_star: dStar,
     m_ratio: sub.m_ratio ?? sub.metrics?.m_ratio ?? 0.9,
     brier_score: sub.brier_score ?? sub.metrics?.brier_score ?? 0.20,

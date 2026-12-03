@@ -1,8 +1,10 @@
 import { describe, test, expect } from "bun:test";
 import {
+  classifySubjectCohort,
   computeEIR,
   computeTOPSIS,
   generateLeaderboardOverview,
+  normalizeLeaderboardCohort,
   type LeaderboardSubjectInput,
 } from "../src/backend/leaderboard";
 
@@ -150,11 +152,50 @@ describe("Milestone M5: Multi-Dimensional Leaderboard & TOPSIS Evaluation Suite"
 
   test("4. 空受试者集合健壮性测试", () => {
     const overview = generateLeaderboardOverview([]);
+    expect(overview.cohort).toBe("all");
+    expect(overview.total_evaluated).toBe(0);
+    expect(overview.cohort_counts).toEqual({ all: 0, human: 0, agent: 0 });
     expect(overview.topsis_leaderboard).toEqual([]);
     expect(overview.sub_leaderboards.reasoning).toEqual([]);
     expect(overview.sub_leaderboards.metacognition).toEqual([]);
     expect(overview.sub_leaderboards.calibration).toEqual([]);
     expect(overview.sub_leaderboards.game_utility).toEqual([]);
     expect(overview.sub_leaderboards.efficiency).toEqual([]);
+  });
+
+  test("5. 群体分割 (all / human / agent) 与连续排名计算", () => {
+    expect(classifySubjectCohort("HUMAN")).toBe("human");
+    expect(classifySubjectCohort("LLM_AGENT")).toBe("agent");
+    expect(classifySubjectCohort("MOCK_AGENT")).toBe("agent");
+    expect(normalizeLeaderboardCohort("humans")).toBe("human");
+    expect(normalizeLeaderboardCohort("LLM_AGENT")).toBe("agent");
+    expect(normalizeLeaderboardCohort("unknown")).toBe("all");
+
+    const humanOverview = generateLeaderboardOverview(mockSubjects, { cohort: "human" });
+    expect(humanOverview.cohort).toBe("human");
+    expect(humanOverview.total_evaluated).toBe(1);
+    expect(humanOverview.cohort_counts).toEqual({ all: 4, human: 1, agent: 3 });
+    expect(humanOverview.topsis_leaderboard.length).toBe(1);
+    expect(humanOverview.topsis_leaderboard[0].id).toBe("human-delta-master");
+    expect(humanOverview.topsis_leaderboard[0].rank).toBe(1);
+    expect(humanOverview.topsis_leaderboard[0].cohort).toBe("human");
+
+    const agentOverview = generateLeaderboardOverview(mockSubjects, { cohort: "agent" });
+    expect(agentOverview.cohort).toBe("agent");
+    expect(agentOverview.total_evaluated).toBe(3);
+    expect(agentOverview.cohort_counts).toEqual({ all: 4, human: 1, agent: 3 });
+    expect(agentOverview.topsis_leaderboard.map((e) => e.rank)).toEqual([1, 2, 3]);
+    expect(agentOverview.topsis_leaderboard.every((e) => e.cohort === "agent")).toBe(true);
+    expect(agentOverview.sub_leaderboards.reasoning.map((e) => e.rank)).toEqual([1, 2, 3]);
+
+    // Sub-leaderboard entries must retain topsis_score matching their TOPSIS rank score
+    const topsisById = new Map(
+      agentOverview.topsis_leaderboard.map((e) => [e.id, e.topsis_score])
+    );
+    for (const dimKey of ["reasoning", "metacognition", "calibration", "game_utility", "efficiency"] as const) {
+      for (const entry of agentOverview.sub_leaderboards[dimKey]) {
+        expect(entry.topsis_score).toBe(topsisById.get(entry.id));
+      }
+    }
   });
 });
